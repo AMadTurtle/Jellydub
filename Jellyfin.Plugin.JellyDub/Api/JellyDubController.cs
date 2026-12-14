@@ -224,6 +224,64 @@ public class JellyDubController : ControllerBase
         }
     }
 
+    /// <summary>Checks the language model from the settings page by asking it for one word.</summary>
+    [HttpGet("Llm/Test")]
+    public async Task<ActionResult> TestLlm(
+        [FromQuery] string? url,
+        [FromQuery] string? key,
+        [FromQuery] string? model)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return Ok(new { Ok = false, Message = "Enter the server address, e.g. http://127.0.0.1:11434" });
+        }
+
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return Ok(new { Ok = false, Message = "Enter the model name, e.g. qwen2.5:7b-instruct" });
+        }
+
+        var baseUrl = url.Trim().TrimEnd('/');
+        var endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.Ordinal) ? baseUrl
+            : baseUrl.EndsWith("/v1", StringComparison.Ordinal) ? baseUrl + "/chat/completions"
+            : baseUrl + "/v1/chat/completions";
+
+        using var http = _httpClientFactory.CreateClient();
+        http.Timeout = TimeSpan.FromMinutes(3);   // the first request loads the model
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+        }
+
+        var body = JsonSerializer.Serialize(new
+        {
+            model = model.Trim(),
+            temperature = 0,
+            stream = false,
+            messages = new[] { new { role = "user", content = "Reply with the single word OK." } }
+        });
+        try
+        {
+            using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+            using var res = await http.PostAsync(new Uri(endpoint), content).ConfigureAwait(false);
+            var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                var hint = (int)res.StatusCode == 404 ? " (is the model downloaded? e.g. ollama pull " + model.Trim() + ")" : string.Empty;
+                return Ok(new { Ok = false, Message = $"The server answered {(int)res.StatusCode}{hint}: {(text.Length > 200 ? text[..200] : text)}" });
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            var reply = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            return Ok(new { Ok = true, Message = "Connected. The model answered: " + (reply ?? string.Empty).Trim() });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or System.Collections.Generic.KeyNotFoundException or InvalidOperationException)
+        {
+            return Ok(new { Ok = false, Message = "Couldn't get an answer: " + ex.Message });
+        }
+    }
+
     [HttpDelete("Items/{itemId}/Dub")]
     public ActionResult Cancel([FromRoute] Guid itemId) =>
         _queue.CancelJob(itemId) ? Ok() : NotFound();

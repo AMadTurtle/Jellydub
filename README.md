@@ -58,7 +58,7 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 On a server where Jellyfin was installed from the official Jellyfin apt repository:
 
 ```bash
-unzip jellyfin-plugin-jellydub-1.8.zip && cd jellyfin-plugin-jellydub
+unzip jellyfin-plugin-jellydub-1.9.zip && cd jellyfin-plugin-jellydub
 sudo ./install-ubuntu.sh            # add --all for Piper and XTTS too, --with-speaches for Speaches
 ```
 
@@ -89,7 +89,7 @@ dotnet publish -c Release -o ../dist
 ```
 
 Copy `dist/Jellyfin.Plugin.JellyDub.dll` into a new folder in your Jellyfin plugins directory, e.g.
-`/config/plugins/JellyDub_1.8.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
+`/config/plugins/JellyDub_1.9.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
 (Debian/Ubuntu). Then restart Jellyfin.
 
 > Build against your server's exact version. The default is Jellyfin 12.4 on .NET 10. For other
@@ -157,6 +157,20 @@ Go to *Dashboard → Plugins → JellyDub*:
 
 Then use the search box to dub one episode as a test.
 
+## Better meaning: subtitles and a language model (optional)
+
+Whisper's translation is literal and sometimes wrong. Two settings under *Script: getting the meaning across* improve it:
+
+1. **English script from.** *Subtitles if found, otherwise Whisper* (`auto`) uses an English `.srt`/`.ass` next to the video (e.g. `Show S01E01.en.srt`) or a text track inside it. Signs, songs, karaoke, `[sound descriptions]`, `NAME:` labels and honorifics (unless *Keep honorifics*) are removed, and JellyDub's own `.English AI Dub` subtitle file is ignored. Subtitles also skip Whisper entirely, which saves time. *Subtitles only* fails the job if none are found. Image subtitles (PGS/VobSub) can't be read.
+2. **Rewrite lines with a language model.** Each line is rewritten as natural spoken English that keeps the meaning and tone and fits its time slot (about 17 characters per second; lines that come back too long get a second shortening pass). Lines the model fumbles keep their original text; if the model can't be reached the job fails with the reason.
+
+Pick the model server in the settings:
+- **Ollama:** `sudo ./install-ubuntu.sh --with-ollama` installs it and downloads `qwen2.5:7b-instruct` (about 5 GB, fits in 8 GB of GPU memory; `--llm-model NAME` for another). The installer sets `OLLAMA_KEEP_ALIVE=30s` so video memory is released before the voices run.
+- **Speaches:** it forwards chat requests to Ollama (the installer points it there), so one address serves speech and text.
+- **Other OpenAI-compatible server:** any URL, model name and optional key.
+
+The *Test model* button asks the model for one word. Hand-edited `--segments-json` scripts are never rewritten.
+
 ## Speaches (optional)
 
 [Speaches](https://github.com/speaches-ai/speaches) is an OpenAI-compatible speech server. With
@@ -190,7 +204,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v1.8.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_1.8.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v1.9.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_1.9.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -258,6 +272,9 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
   **Redo** on that episode (the broken file otherwise counts as an existing dub).
 - **Manual dub search finds nothing / Dub does nothing.** Fixed in 1.5 (search now runs on the server and errors are shown on the page). Hard-refresh the browser (Ctrl+F5) after updating. Errors appear in red under the search box.
 - **No Dub button on item pages or no sidebar entry.** Install File Transformation and Plugin Pages, restart Jellyfin, and make sure you're signed in as an administrator.
+- **"no usable English subtitles found".** Set the script source to *Subtitles if found, otherwise Whisper*, or add an English `.srt`/`.ass` named like the video. Tracks with fewer than 10 dialogue lines are ignored.
+- **"can't reach the language model".** `systemctl status ollama`, then *Test model* in the settings. For Speaches the address is Speaches' own; Ollama must be running behind it.
+- **Rewritten lines sound too different.** Try a bigger model, or turn the rewrite off and rely on subtitles alone.
 - **Speaches: "can't reach Speaches".** `systemctl status jellydub-speaches` and `journalctl -u jellydub-speaches -n 50`.
 - **Detailed logs.** Jellyfin's log at debug level for `Jellyfin.Plugin.JellyDub` shows the worker's full output.
 
@@ -266,6 +283,8 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **1.9**: English subtitles as the script (sidecar or embedded, signs/songs/SDH filtered), a language-model rewrite
+  for natural, speakable dialogue (Ollama, Speaches or any OpenAI-compatible server), installer option `--with-ollama`.
 - **1.8**: fixes series pages going to a black screen. The item-page Dub button asked the server about the whole series on every page change; it no longer makes any request until you open its menu. The button is now off by default (*Add a Dub button to item pages* in the settings).
 - **1.7**: the Plugin Pages sidebar page is now off by default (tick *Register a JellyDub page in the sidebar* in the settings to turn it on).
 - **1.6**: fixes Speaches failing to start (`cannot enable executable stack`) on current kernels; the installer clears that flag on its ctranslate2 library (`fix-execstack.py`).

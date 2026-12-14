@@ -99,6 +99,26 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets the Speaches model used for speech (when the voice engine is "speaches").</summary>
     public string SpeachesTtsModel { get; set; } = "speaches-ai/Kokoro-82M-v1.0-ONNX";
 
+    // ---- Script: where the English lines come from, and the language model that polishes them ----
+
+    /// <summary>Gets or sets the script source: "whisper" (translate the audio), "subtitles" (English subtitles only), or "auto" (subtitles if found, else Whisper).</summary>
+    public string ScriptFrom { get; set; } = "whisper";
+
+    /// <summary>Gets or sets a value indicating whether to keep -san/-kun/-sama in the script.</summary>
+    public bool KeepHonorifics { get; set; } = false;
+
+    /// <summary>Gets or sets the language model that rewrites lines as natural dialogue: "off", "ollama", "speaches" (Speaches forwards to Ollama) or "custom" (any OpenAI-compatible server).</summary>
+    public string LlmBackend { get; set; } = "off";
+
+    /// <summary>Gets or sets the server address for the "ollama" (blank = http://127.0.0.1:11434) and "custom" backends.</summary>
+    public string LlmUrl { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the model name on that server, e.g. qwen2.5:7b-instruct.</summary>
+    public string LlmModel { get; set; } = "qwen2.5:7b-instruct";
+
+    /// <summary>Gets or sets the API key for the "custom" backend (passed to the worker by environment).</summary>
+    public string LlmApiKey { get; set; } = string.Empty;
+
     // ---- Web integration ----
 
     /// <summary>Gets or sets a value indicating whether admins get a Dub button on item pages (needs the File Transformation plugin).</summary>

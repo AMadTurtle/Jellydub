@@ -127,6 +127,46 @@
                     <input is="emby-input" type="number" id="MaxSpeedup" min="1" max="2" step="0.05" label="Max speed-up for long lines" />
                 </div>
 
+                <!-- ------------------------------------------------ script -->
+                <h3 class="sectionTitle">Script: getting the meaning across</h3>
+                <div class="fieldDescription" style="margin-bottom:1em">
+                    Existing English subtitles are usually a better script than Whisper's translation, and a language model can
+                    rewrite each line as natural spoken English that fits the time on screen.
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" id="ScriptFrom" label="English script from">
+                        <option value="whisper">Whisper's translation of the audio</option>
+                        <option value="subtitles">English subtitles only (fails if there are none)</option>
+                        <option value="auto">English subtitles if found, otherwise Whisper</option>
+                    </select>
+                    <div class="fieldDescription">Looks for a sidecar .srt/.ass next to the video, then text tracks inside it. Signs, songs and sound descriptions are skipped.</div>
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="KeepHonorifics" />
+                    <span>Keep Japanese honorifics (-san, -kun, -sama)</span>
+                </label>
+                <div class="selectContainer">
+                    <select is="emby-select" id="LlmBackend" label="Rewrite lines with a language model">
+                        <option value="off">Off</option>
+                        <option value="ollama">Ollama (on this server or another)</option>
+                        <option value="speaches">Speaches (it forwards to Ollama)</option>
+                        <option value="custom">Other OpenAI-compatible server</option>
+                    </select>
+                    <div class="fieldDescription">Install Ollama with <code>sudo ./install-ubuntu.sh --with-ollama</code>.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="LlmUrl" label="Server address (Ollama and other servers)" placeholder="http://127.0.0.1:11434" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="LlmModel" label="Model" />
+                    <div class="fieldDescription">qwen2.5:7b-instruct fits in 8 GB of video memory. Bigger models rewrite better but are slower.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="password" id="LlmApiKey" label="API key (other servers only, if needed)" autocomplete="off" />
+                </div>
+                <button is="emby-button" type="button" class="raised emby-button jdTestLlm"><span>Test model</span></button>
+                <span class="jdLlmResult fieldDescription" style="margin-left:1em"></span>
+
                 <!-- ------------------------------------------------ speaches -->
                 <h3 class="sectionTitle">Speaches server</h3>
                 <div class="fieldDescription" style="margin-bottom:1em">
@@ -195,12 +235,13 @@
             const pluginId = '6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41';
             const textFields = ['Libraries', 'PythonPath', 'SourceLanguage', 'WhisperModel', 'Device', 'TtsEngine',
                 'Voice', 'TrackTitle', 'WorkDirectory', 'ModelDirectory', 'VoicePythonPath', 'TranscribeWith',
-                'SpeachesUrl', 'SpeachesApiKey', 'SpeachesSttModel', 'SpeachesTtsModel'];
+                'SpeachesUrl', 'SpeachesApiKey', 'SpeachesSttModel', 'SpeachesTtsModel',
+                'ScriptFrom', 'LlmBackend', 'LlmUrl', 'LlmModel', 'LlmApiKey'];
             const numberFields = ['ItemAddedDelaySeconds', 'ScheduledTaskMaxItems', 'MaxSpeedup', 'TimeoutMinutes',
                 'Expressiveness', 'AccentControl'];
             const boolFields = ['IncludeAnimeGenreAnywhere', 'SkipIfEnglishAudioExists', 'DubOnItemAdded',
                 'CloneVoices', 'SeparateVocals', 'WriteSubtitles', 'CastVoices', 'BlendVoices',
-                'ShowItemPageButton', 'RegisterPluginPage'];
+                'ShowItemPageButton', 'RegisterPluginPage', 'KeepHonorifics'];
 
             // Jellyfin keeps up to three pages in the DOM, so there can be an older copy of this page.
             // Bind to every copy that isn't bound yet, and always work inside the copy an event came from.
@@ -250,6 +291,22 @@
                             stt: $('#SpeachesSttModel').value.trim(),
                             tts: $('#SpeachesTtsModel').value.trim()
                         }).then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
+                          .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
+                    });
+                });
+
+                $('.jdTestLlm').addEventListener('click', function () {
+                    const out = $('.jdLlmResult');
+                    const backend = $('#LlmBackend').value;
+                    if (backend === 'off') { out.textContent = 'Pick a model server first.'; return; }
+                    const url = backend === 'speaches' ? $('#SpeachesUrl').value.trim()
+                        : ($('#LlmUrl').value.trim() || (backend === 'ollama' ? 'http://127.0.0.1:11434' : ''));
+                    const key = backend === 'speaches' ? $('#SpeachesApiKey').value.trim() : $('#LlmApiKey').value.trim();
+                    out.textContent = 'Testing (the first answer can take a minute while the model loads)…';
+                    withJellyDub(function (JD) {
+                        if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
+                        JD.api('GET', 'JellyDub/Llm/Test', { url: url, key: key, model: $('#LlmModel').value.trim() })
+                          .then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
                           .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
                     });
                 });

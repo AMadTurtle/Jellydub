@@ -21,7 +21,7 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
   `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, the installer's `meta.json`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v1.8.0.0`).
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v1.9.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
 - Admin-only: the API returns 403 for non-admins; client-side hiding is cosmetic.
@@ -49,6 +49,12 @@ The sandbox usually has **no dotnet** and no network to NuGet, so C# cannot be c
 - **API key for Speaches goes in env `JELLYDUB_SPEACHES_API_KEY`, never argv.**
 - HF downloads can stall: installer sets `HF_HUB_DOWNLOAD_TIMEOUT`, retries with `HF_HUB_DISABLE_XET=1`, runs workers offline (`HF_HUB_OFFLINE=1`).
 - NVIDIA 590 drivers drop Maxwell/Pascal/Volta (580 is last); PyTorch dropped Volta from cu128 from 2.11.
+
+- **Script pipeline (1.9):** `find_subtitle_segments` (sidecar beats embedded; skips `AI Dub` files, signs/songs/SDH, needs >=10 lines)
+  then `adapt_script` (batches of 20, JSON array replies, strips `<think>` and code fences, per-line fallback, shorten pass for
+  lines over ~17 chars/s, raises if the server is unreachable). `--segments-json` input is never rewritten. LLM key via env
+  `JELLYDUB_LLM_API_KEY`. Speaches only *forwards* `/v1/chat/completions` to `CHAT_COMPLETION_BASE_URL` (Ollama); it has no LLM of its own.
+- Test the script stages with a fake OpenAI-style HTTP server and a video with a text subtitle track (`ffmpeg -c:s ass`).
 
 ## Environment facts (owner's server)
 Bare-metal Jellyfin 12.4 on Ubuntu 26.04, Quadro RTX 4000 8 GB (sm_75). Expect 20-40 min per episode with

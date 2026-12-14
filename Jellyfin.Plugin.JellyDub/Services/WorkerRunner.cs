@@ -76,6 +76,35 @@ public class WorkerRunner
             // Environment, not argv: the command line is visible to every user via ps.
             psi.Environment["JELLYDUB_SPEACHES_API_KEY"] = c.SpeachesApiKey.Trim();
         }
+        if (!string.IsNullOrWhiteSpace(c.ScriptFrom) && c.ScriptFrom != "whisper")
+        {
+            a.Add("--script-from"); a.Add(c.ScriptFrom);
+        }
+
+        if (c.KeepHonorifics)
+        {
+            a.Add("--keep-honorifics");
+        }
+
+        var llmUrl = c.LlmBackend switch
+        {
+            "ollama" => string.IsNullOrWhiteSpace(c.LlmUrl) ? "http://127.0.0.1:11434" : c.LlmUrl.Trim(),
+            "speaches" => c.SpeachesUrl.Trim(),
+            "custom" => c.LlmUrl.Trim(),
+            _ => string.Empty
+        };
+        if (llmUrl.Length > 0)
+        {
+            a.Add("--llm-rewrite");
+            a.Add("--llm-url"); a.Add(llmUrl);
+            a.Add("--llm-model"); a.Add(c.LlmModel.Trim());
+            var llmKey = c.LlmBackend == "speaches" ? c.SpeachesApiKey : c.LlmApiKey;
+            if (!string.IsNullOrWhiteSpace(llmKey))
+            {
+                psi.Environment["JELLYDUB_LLM_API_KEY"] = llmKey.Trim();
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(c.Voice))
         {
             a.Add("--voice"); a.Add(c.Voice);

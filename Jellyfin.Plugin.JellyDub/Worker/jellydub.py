@@ -23,12 +23,13 @@ Progress is reported on stdout as lines the Jellyfin plugin parses:
 """
 from __future__ import annotations
 
-__version__ = "1.8"   # keep in step with AssemblyVersion in the .csproj
+__version__ = "1.9"   # keep in step with AssemblyVersion in the .csproj
 
 import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,7 @@ FFMPEG = os.environ.get("JELLYDUB_FFMPEG") or "ffmpeg"
 FFPROBE = os.environ.get("JELLYDUB_FFPROBE") or "ffprobe"
 
 # Progress budget per stage (sums to 100)
-STAGE_WEIGHTS = {"extract": 3, "separate": 15, "transcribe": 27, "cast": 5, "tts": 40, "mix": 10}
+STAGE_WEIGHTS = {"extract": 3, "separate": 15, "subtitles": 2, "transcribe": 27, "rewrite": 10, "cast": 5, "tts": 40, "mix": 10}
 
 DEFAULT_VOICE_PYTHON = "/opt/jellydub/venv-voice/bin/python"
 
@@ -340,6 +341,266 @@ def transcribe_speaches(asr_wav, args, progress, duration):
     progress.update(1.0)
     log(f"Detected language: {res.get('language', '?')}; {len(out)} lines")
     return out
+
+
+# --------------------------------------------------------------------------- subtitles as the script
+
+_SIGN_STYLE = re.compile(r"sign|song|lyric|karaoke|\bop\b|\bed\b|opening|ending|credit|title|insert|note|romaji|kanji", re.I)
+_TAGS = re.compile(r"\{[^}]*\}|<[^>]+>")
+
+
+def _clean_cue_text(t: str, keep_honorifics: bool) -> str:
+    t = t.replace("\\N", " ").replace("\\n", " ").replace("\\h", " ").replace("\n", " ")
+    t = _TAGS.sub("", t)
+    t = re.sub(r"\[[^\]]*\]|\([^)]*\)|（[^）]*）", " ", t)          # [door slams] (sighs): sound descriptions
+    t = re.sub(r"^\s*[A-Z][A-Za-z .'-]{0,24}:\s+", "", t)           # "NARUTO: " speaker labels
+    if not keep_honorifics:
+        t = re.sub(r"(?<=\w)-(san|kun|chan|sama|senpai|sensei|dono|han|tan)\b", "", t, flags=re.I)
+    t = " ".join(t.split())
+    if not re.search(r"[A-Za-z0-9]", t) or "♪" in t or "♫" in t:
+        return ""
+    return t
+
+
+def _ts(s: str) -> float:
+    s = s.strip().replace(",", ".")
+    parts = s.split(":")
+    sec = 0.0
+    for p in parts:
+        sec = sec * 60 + float(p)
+    return sec
+
+
+def parse_srt_vtt(text: str):
+    cues = []
+    for block in re.split(r"\r?\n\r?\n+", text.replace("\ufeff", "")):
+        lines = [l for l in block.splitlines() if l.strip()]
+        for i, l in enumerate(lines):
+            m = re.match(r"\s*([\d:.,]+)\s*-->\s*([\d:.,]+)", l)
+            if m:
+                try:
+                    cues.append((_ts(m.group(1)), _ts(m.group(2)), " ".join(lines[i + 1:]), ""))
+                except ValueError:
+                    pass
+                break
+    return cues
+
+
+def parse_ass(text: str):
+    cues, fmt = [], None
+    for line in text.replace("\ufeff", "").splitlines():
+        if line.startswith("Format:") and fmt is None and "Text" in line and "Start" in line:
+            fmt = [c.strip() for c in line[7:].split(",")]
+        elif line.startswith("Dialogue:") and fmt:
+            parts = line[9:].lstrip().split(",", len(fmt) - 1)
+            if len(parts) < len(fmt):
+                continue
+            d = dict(zip(fmt, parts))
+            raw = d.get("Text", "")
+            style = (d.get("Style", "") + " " + d.get("Name", "")).strip()
+            if _SIGN_STYLE.search(style) or re.search(r"\\(pos|move|org|clip|fad)\b|\\pos\(|\\move\(", raw) or "\\p1" in raw:
+                continue                      # on-screen signs, karaoke, drawings
+            try:
+                cues.append((_ts(d["Start"]), _ts(d["End"]), raw, style))
+            except (KeyError, ValueError):
+                pass
+    return cues
+
+
+def cues_to_segments(cues, keep_honorifics=False):
+    segs, seen = [], set()
+    for st, en, raw, _style in sorted(cues, key=lambda c: c[0]):
+        t = _clean_cue_text(raw, keep_honorifics)
+        if not t or en - st < 0.3 or (round(st, 2), t) in seen:
+            continue
+        seen.add((round(st, 2), t))
+        segs.append(Segment(st, en, t))
+    return segs
+
+
+def find_subtitle_segments(video, work, keep_honorifics=False, prefer=""):
+    """Best English dialogue subtitles for this video: an explicit file, a sidecar next to it, or an
+    embedded text track. Returns [] if there are none."""
+    candidates = []                       # (score, label, cues)
+
+    def consider(label, text, is_ass, bonus=0):
+        cues = parse_ass(text) if is_ass else parse_srt_vtt(text)
+        segs = cues_to_segments(cues, keep_honorifics)
+        if len(segs) >= 10:
+            candidates.append((len(segs) + bonus, label, segs))
+
+    def read(p):
+        with open(p, encoding="utf-8-sig", errors="replace") as f:
+            return f.read()
+
+    if prefer and os.path.isfile(prefer):
+        consider(prefer, read(prefer), prefer.lower().endswith((".ass", ".ssa")), 10 ** 6)
+    stem = os.path.splitext(os.path.basename(video))[0]
+    folder = os.path.dirname(os.path.abspath(video))
+    for name in sorted(os.listdir(folder)):
+        low = name.lower()
+        if not name.startswith(stem) or not low.endswith((".srt", ".ass", ".ssa", ".vtt")):
+            continue
+        tag = low[len(stem):]
+        if "ai dub" in tag or "jellydub" in tag:            # our own output
+            continue
+        if re.search(r"\.(ja|jp|jpn|ko|kor|zh|chi|es|fr|de|pt|ru|it)\b", tag) and not re.search(r"\.(en|eng)\b|english", tag):
+            continue
+        consider(name, read(os.path.join(folder, name)), low.endswith((".ass", ".ssa")), 1000)
+
+    try:
+        info = ffprobe_json(video)
+    except Exception:
+        info = {"streams": []}
+    subs = [s for s in info["streams"] if s.get("codec_type") == "subtitle"]
+    for i, s in enumerate(subs):
+        lang = (s.get("tags", {}).get("language") or "").lower()
+        title = (s.get("tags", {}).get("title") or "").lower()
+        codec = s.get("codec_name", "")
+        if codec not in ("ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text"):
+            continue                                        # image subtitles (PGS, VobSub) need OCR
+        if lang not in ("eng", "en", "") or re.search(r"sign|song|commentary", title):
+            continue
+        is_ass = codec in ("ass", "ssa")
+        out = os.path.join(work, f"sub{i}.{'ass' if is_ass else 'srt'}")
+        try:
+            run([FFMPEG, "-v", "error", "-y", "-i", video, "-map", f"0:s:{i}", "-c:s", "ass" if is_ass else "srt", out])
+            consider(f"embedded track {i} ({title or lang or '?'})", read(out), is_ass,
+                     0 if "sdh" in title or "hearing" in title or s.get("disposition", {}).get("hearing_impaired") else 500)
+        except Exception as e:                              # a damaged track shouldn't stop the dub
+            log(f"WARNING: couldn't read subtitle track {i}: {e}")
+    if not candidates:
+        return []
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    log(f"Using subtitles: {candidates[0][1]} ({len(candidates[0][2])} lines)")
+    return candidates[0][2]
+
+
+# --------------------------------------------------------------------------- LLM adaptation
+
+class Llm:
+    """OpenAI-compatible chat client (Ollama, Speaches in front of Ollama, or any other). Standard library only."""
+
+    def __init__(self, args):
+        base = (args.llm_url or "").rstrip("/")
+        if not base:
+            raise RuntimeError("The script rewrite is on but no language-model address is set (JellyDub settings → Script)")
+        if base.endswith("/chat/completions"):
+            self.url = base
+        elif base.endswith("/v1"):
+            self.url = base + "/chat/completions"
+        else:
+            self.url = base + "/v1/chat/completions"
+        self.model = args.llm_model
+        self.key = args.llm_api_key or os.environ.get("JELLYDUB_LLM_API_KEY", "")
+        if not self.model:
+            raise RuntimeError("The script rewrite is on but no language model name is set (JellyDub settings → Script)")
+
+    def chat(self, system, user, timeout=600):
+        import urllib.error
+        import urllib.request
+        body = json.dumps({"model": self.model, "temperature": 0.3, "stream": False,
+                           "messages": [{"role": "system", "content": system},
+                                        {"role": "user", "content": user}]}).encode()
+        req = urllib.request.Request(self.url, data=body, method="POST")
+        req.add_header("Content-Type", "application/json")
+        if self.key:
+            req.add_header("Authorization", f"Bearer {self.key}")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                data = json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"language model at {self.url} answered {e.code}: {e.read().decode(errors='replace')[:400]}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            raise RuntimeError(f"can't reach the language model at {self.url}: {getattr(e, 'reason', e)}") from None
+        try:
+            return data["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError(f"unexpected answer from the language model: {str(data)[:300]}") from None
+
+
+ADAPT_SYSTEM = (
+    "You adapt subtitle lines into English dub dialogue for anime. Each line will be spoken aloud by a voice actor "
+    "inside the time shown.\n"
+    "Rules:\n"
+    "- Keep the meaning, tone, personality and any humour; make it sound like natural spoken English, not a literal subtitle.\n"
+    "- Stay within each line's character budget (\"max\"); shorter is fine. Never add information that isn't there.\n"
+    "- Fix awkward literal phrasing, but keep names, places and attacks/technique names as they are.\n"
+    "- {honorifics}\n"
+    "- No stage directions, no sound effects, no quotation marks around the whole line, no speaker names.\n"
+    "- Keep exactly one output line per input line, with the same id.\n"
+    "Reply with ONLY a JSON array like [{{\"id\": 1, \"text\": \"...\"}}, ...]."
+)
+
+
+def _parse_llm_lines(reply: str):
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S).strip()
+    reply = re.sub(r"^```(?:json)?\s*|\s*```$", "", reply.strip())
+    m = re.search(r"\[.*\]", reply, flags=re.S)
+    if not m:
+        raise ValueError("no JSON array in the reply")
+    out = {}
+    for d in json.loads(m.group(0)):
+        out[int(d["id"])] = " ".join(str(d["text"]).split())
+    return out
+
+
+def adapt_script(segs, args, progress):
+    """Rewrite each line for speech with a language model: natural English that keeps the meaning and fits the time."""
+    llm = Llm(args)
+    log(f"Adapting {len(segs)} lines with {llm.model} at {llm.url}")
+    system = ADAPT_SYSTEM.format(honorifics=("Keep Japanese honorifics (-san, -kun, -sama) as written."
+                                              if args.keep_honorifics else
+                                              "Drop Japanese honorifics (-san, -kun, -chan, -sama) and use natural English address."))
+    budget = lambda s: max(12, int((s.end - s.start) * 17))
+    batch, ctx = 20, 3
+    changed = failed = 0
+    bad_batches = batches = 0
+    for b0 in range(0, len(segs), batch):
+        chunk = segs[b0:b0 + batch]
+        batches += 1
+        before = [s.text for s in segs[max(0, b0 - ctx):b0]]
+        user = ""
+        if before:
+            user += "Context (already adapted, do not output): " + " / ".join(before) + "\n\n"
+        user += "Lines:\n" + json.dumps([{"id": i + 1, "max": budget(s), "text": s.text} for i, s in enumerate(chunk)],
+                                          ensure_ascii=False)
+        result = {}
+        for attempt in (1, 2):
+            try:
+                result = _parse_llm_lines(llm.chat(system, user))
+                break
+            except RuntimeError:
+                raise                                         # can't reach it / HTTP error: stop, say so
+            except Exception as e:
+                log(f"WARNING: the language model's answer for lines {b0 + 1}-{b0 + len(chunk)} wasn't usable "
+                    f"(attempt {attempt}): {e}")
+        if not result:
+            bad_batches += 1
+        # one more pass for lines that came back too long
+        long_ids = [i for i, s in enumerate(chunk, 1) if len(result.get(i, "")) > budget(s) * 1.15]
+        if long_ids and result:
+            u2 = "These lines are too long for their time. Shorten each, keeping the meaning:\n" + json.dumps(
+                [{"id": i, "max": budget(chunk[i - 1]), "text": result[i]} for i in long_ids], ensure_ascii=False)
+            try:
+                result.update({k: v for k, v in _parse_llm_lines(llm.chat(system, u2)).items() if k in long_ids and v})
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
+        for i, s in enumerate(chunk, 1):
+            new = result.get(i, "").strip()
+            if new and re.search(r"[A-Za-z0-9]", new):
+                if new != s.text:
+                    changed += 1
+                s.text = new
+            else:
+                failed += 1
+        progress.update(min(1.0, (b0 + len(chunk)) / len(segs)))
+    if bad_batches == batches:
+        raise RuntimeError("the language model never returned a usable rewrite (check the model name and that it can follow JSON instructions)")
+    log(f"Adapted script: {changed} lines rewritten, {failed} kept as they were")
+    return segs
 
 
 # --------------------------------------------------------------------------- separation
@@ -952,6 +1213,17 @@ def main(argv=None):
     p.add_argument("--speaches-tts-model", default="speaches-ai/Kokoro-82M-v1.0-ONNX")
     p.add_argument("--speaches-api-key", default="",
                    help="better: set JELLYDUB_SPEACHES_API_KEY (command lines are visible to other users)")
+    p.add_argument("--script-from", default="whisper", choices=["whisper", "subtitles", "auto"],
+                   help="where the English lines come from: Whisper's translation, existing English subtitles, "
+                        "or subtitles when found and Whisper otherwise")
+    p.add_argument("--subs", default="", help="use this subtitle file as the script (implies --script-from subtitles)")
+    p.add_argument("--keep-honorifics", action="store_true", help="keep -san/-kun/-sama in the script")
+    p.add_argument("--llm-rewrite", action="store_true",
+                   help="have a language model rewrite the lines as natural, speakable dialogue")
+    p.add_argument("--llm-url", default="", help="OpenAI-compatible server: Ollama (http://127.0.0.1:11434) "
+                                                 "or Speaches (which forwards to Ollama)")
+    p.add_argument("--llm-model", default="", help="model name on that server, e.g. qwen2.5:7b-instruct")
+    p.add_argument("--llm-api-key", default="", help="API key if the server needs one (or env JELLYDUB_LLM_API_KEY)")
     p.add_argument("--voice", default="",
                    help="kokoro: lead character's voice id / piper: .onnx path / xtts: stock speaker")
     p.add_argument("--no-voice-clone", action="store_true",
@@ -990,9 +1262,18 @@ def main(argv=None):
         log(f"input not found: {args.input}")
         return 2
 
+    if args.subs:
+        args.script_from = "subtitles"
+    if args.llm_rewrite and not (args.llm_url and args.llm_model):
+        p.error("--llm-rewrite needs --llm-url and --llm-model (JellyDub settings → Script)")
+
     stages = {"extract", "cast", "tts", "mix"}
     if not args.segments_json:
-        stages.add("transcribe")
+        stages.add("subtitles" if args.script_from != "whisper" else "transcribe")
+        if args.script_from == "auto":
+            stages.add("transcribe")          # in case no subtitles turn up; unused stages are skipped in the weights
+    if args.llm_rewrite and not args.segments_json:
+        stages.add("rewrite")
     if args.separate == "demucs":
         stages.add("separate")
     progress = Progress(stages)
@@ -1026,9 +1307,19 @@ def main(argv=None):
         voice_src = decode_mono(vocals_path or orig_wav)
 
         # 2. transcribe + translate --------------------------------------------
+        segs = None
         if args.segments_json:
             segs = load_segments(args.segments_json)
-        else:
+        elif args.script_from != "whisper":
+            progress.stage("subtitles")
+            segs = find_subtitle_segments(args.input, work, args.keep_honorifics, args.subs)
+            if not segs:
+                if args.script_from == "subtitles":
+                    raise RuntimeError("no usable English subtitles found (looked for a sidecar file and text tracks "
+                                       "inside the video). Use 'Whisper' as the script source or add an .srt/.ass file.")
+                log("No English subtitles found; using Whisper's translation instead")
+                segs = None
+        if segs is None:
             progress.stage("transcribe")
             asr_wav = os.path.join(work, "asr.wav")
             # Whisper on separated vocals is far more accurate under music.
@@ -1040,6 +1331,9 @@ def main(argv=None):
             else:
                 segs = transcribe(asr_wav, args, progress, duration)
         segs = clean_segments(segs)
+        if args.llm_rewrite and not args.segments_json and segs:
+            progress.stage("rewrite")
+            segs = adapt_script(segs, args, progress)
         if args.srt:
             os.makedirs(os.path.dirname(os.path.abspath(args.srt)), exist_ok=True)
             write_srt(args.srt, segs)

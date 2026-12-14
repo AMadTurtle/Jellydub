@@ -27,6 +27,9 @@
 #    --with-speaches          Also install Speaches (an OpenAI-compatible Whisper + Kokoro server)
 #                             as a service, download its models and point JellyDub at it
 #    --speaches-port N        Port for it (default 8010; it only listens on 127.0.0.1)
+#    --with-ollama            Also install Ollama (a local language model server) and download a model.
+#                             JellyDub uses it to rewrite subtitles as natural spoken English
+#    --llm-model NAME         Model for it (default qwen2.5:7b-instruct, fits in 8 GB of GPU memory)
 #    --with-piper             Also install Piper and a US-English voice
 #    --with-xtts              Also install XTTS-v2 voice cloning (Coqui CPML licence:
 #                             non-commercial use only; you agree to it by using this flag)
@@ -39,7 +42,7 @@
 set -Eeuo pipefail
 
 # ----------------------------------------------------------------- options
-FORCE_CPU=0; INSTALL_DRIVER=0; WHISPER_MODEL=""; WITH_DEMUCS=1; WITH_PIPER=0; WITH_XTTS=0; WITH_SPEACHES=0; SPEACHES_PORT=8010
+FORCE_CPU=0; INSTALL_DRIVER=0; WHISPER_MODEL=""; WITH_DEMUCS=1; WITH_PIPER=0; WITH_XTTS=0; WITH_SPEACHES=0; SPEACHES_PORT=8010; WITH_OLLAMA=0; LLM_MODEL="qwen2.5:7b-instruct"
 WITH_CHATTERBOX=1; APPLY_RECOMMENDED=0
 SKIP_PLUGIN=0; NO_RESTART=0; ASSUME_YES=0
 
@@ -54,13 +57,15 @@ while [[ $# -gt 0 ]]; do
     --apply-recommended) APPLY_RECOMMENDED=1 ;;
     --with-speaches) WITH_SPEACHES=1 ;;
     --speaches-port) SPEACHES_PORT="${2:?--speaches-port needs a value}"; shift ;;
+    --with-ollama) WITH_OLLAMA=1 ;;
+    --llm-model) LLM_MODEL="${2:?--llm-model needs a value}"; shift ;;
     --with-piper) WITH_PIPER=1 ;;
     --with-xtts) WITH_XTTS=1 ;;
     --all) WITH_PIPER=1; WITH_XTTS=1 ;;
     --skip-plugin) SKIP_PLUGIN=1 ;;
     --no-restart) NO_RESTART=1 ;;
     -y|--yes) ASSUME_YES=1 ;;
-    -h|--help) sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -406,6 +411,37 @@ fi
 systemctl daemon-reload
 ok "systemd drop-in: /etc/systemd/system/jellyfin.service.d/jellydub.conf"
 
+OLLAMA_URL="http://127.0.0.1:11434"
+if [[ $WITH_OLLAMA -eq 1 ]]; then
+  step "Installing Ollama and the model $LLM_MODEL"
+  if ! command -v ollama >/dev/null 2>&1; then
+    apt-get install -y -qq --no-install-recommends zstd >/dev/null      # its installer unpacks a .zst archive
+    curl -fsSL --max-time 120 https://ollama.com/install.sh -o "$INSTALL_ROOT/ollama-install.sh" \
+      || die "Couldn't download Ollama's installer from ollama.com."
+    with_timeout 3600 sh "$INSTALL_ROOT/ollama-install.sh" >/dev/null 2>&1 \
+      || die "Ollama's installer failed. Try it by hand: sh $INSTALL_ROOT/ollama-install.sh"
+  fi
+  # Give the video memory back soon after each rewrite so the voice engine can have it.
+  mkdir -p /etc/systemd/system/ollama.service.d
+  cat > /etc/systemd/system/ollama.service.d/jellydub.conf <<OLLEOF
+# Added by the JellyDub installer
+[Service]
+Environment="OLLAMA_KEEP_ALIVE=30s"
+OLLEOF
+  systemctl daemon-reload
+  systemctl enable -q ollama 2>/dev/null || true
+  systemctl restart ollama
+  for _ in $(seq 1 30); do
+    curl -fsS --max-time 2 "$OLLAMA_URL/api/version" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  curl -fsS --max-time 2 "$OLLAMA_URL/api/version" >/dev/null 2>&1 \
+    || { journalctl -u ollama -n 20 --no-pager >&2 || true; die "Ollama didn't start (log above)."; }
+  echo "  Downloading $LLM_MODEL (a few GB)..."
+  with_timeout 3600 ollama pull "$LLM_MODEL" || die "Couldn't download the model $LLM_MODEL."
+  ok "Ollama running on $OLLAMA_URL with $LLM_MODEL"
+fi
+
 if [[ $WITH_SPEACHES -eq 1 ]]; then
   step "Starting the Speaches service"
   # ctranslate2 and onnxruntime find CUDA through the pip-installed NVIDIA libraries.
@@ -424,6 +460,7 @@ Environment=ENABLE_UI=false
 Environment=STT_MODEL_TTL=300
 Environment=TTS_MODEL_TTL=300
 Environment=DO_NOT_TRACK=1
+Environment=CHAT_COMPLETION_BASE_URL=$OLLAMA_URL/v1
 Environment=LD_LIBRARY_PATH=$NV_LIBS
 ExecStart=$SPEACHES_DIR/.venv/bin/uvicorn --factory speaches.main:create_app --host 127.0.0.1 --port $SPEACHES_PORT
 Restart=on-failure
@@ -500,7 +537,7 @@ if [[ $SKIP_PLUGIN -eq 0 ]]; then
   cat > "$PLUGIN_DIR/meta.json" <<EOF
 {
   "category": "General",
-  "changelog": "1.8: fix series pages hanging (item-page button off by default). 1.7: Plugin Pages sidebar page off by default. 1.6: fix Speaches failing to start on new kernels. 1.5: Speaches support, working manual dubbing, item-page button and Plugin Pages sidebar page",
+  "changelog": "1.9: subtitles as the script, language-model rewrite (Ollama/Speaches). 1.8: fix series pages hanging (item-page button off by default). 1.7: Plugin Pages sidebar page off by default. 1.6: fix Speaches failing to start on new kernels. 1.5: Speaches support, working manual dubbing, item-page button and Plugin Pages sidebar page",
   "description": "Generates AI English dub audio tracks for anime with Whisper and text-to-speech.",
   "guid": "6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41",
   "name": "JellyDub",
@@ -574,6 +611,22 @@ for key, val in {"TranscribeWith": "speaches", "TtsEngine": "speaches", "Speache
 tree.write(path, encoding="utf-8", xml_declaration=True)
 PYEOF4
     ok "JellyDub now transcribes and speaks through Speaches ($SPEACHES_URL)"
+  fi
+  if [[ $WITH_OLLAMA -eq 1 ]]; then
+    python3 - "$CONF" "$LLM_MODEL" <<'PYEOF5'
+import sys, xml.etree.ElementTree as ET
+path, model = sys.argv[1:3]
+ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
+ET.register_namespace("xsd", "http://www.w3.org/2001/XMLSchema")
+tree = ET.parse(path); root = tree.getroot()
+for key, val in {"LlmBackend": "ollama", "LlmModel": model, "ScriptFrom": "auto"}.items():
+    el = root.find(key)
+    if el is None:
+        el = ET.SubElement(root, key)
+    el.text = val
+tree.write(path, encoding="utf-8", xml_declaration=True)
+PYEOF5
+    ok "JellyDub now uses English subtitles when it finds them, and rewrites lines with $LLM_MODEL"
   fi
   chown -R "$JF_USER:$JF_GROUP" "$PLUGIN_DIR" "$CONF_DIR"
   ok "Installed to $PLUGIN_DIR"
@@ -672,6 +725,14 @@ if [[ $WITH_SPEACHES -eq 1 ]]; then
     || die "Speaches voice test failed (log above)."
   ok "Speaches voices + mixing OK"
 fi
+# e) language model: ask it for a rewrite, the way the worker does
+if [[ $WITH_OLLAMA -eq 1 ]]; then
+  reply="$(curl -sS --max-time 600 "$OLLAMA_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "$(python3 -c 'import json,sys; print(json.dumps({"model": sys.argv[1], "temperature": 0, "stream": False, "messages": [{"role": "user", "content": "Rewrite as natural spoken English dialogue, one short line: I shall be going to the station now, Tanaka."}]}))' "$LLM_MODEL")" || true)"
+  text="$(printf '%s' "$reply" | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip())' 2>/dev/null || true)"
+  [[ -n "$text" ]] || { echo "$reply" | head -c 400 >&2; die "The language model $LLM_MODEL didn't answer (reply above)."; }
+  ok "Language model OK: \"$text\""
+fi
 rm -rf "$TEST_DIR"
 
 # ----------------------------------------------------------------- 7. restart
@@ -694,6 +755,7 @@ ${GREEN}${BOLD}JellyDub is installed.${RESET}
   Models         $MODELS_DIR
   Whisper        $WHISPER_MODEL on $([[ $USE_GPU -eq 1 ]] && echo GPU || echo CPU)
   Voice engines  $([[ $WITH_CHATTERBOX -eq 1 ]] && echo "chatterbox, ")kokoro$([[ $WITH_PIPER -eq 1 ]] && echo ", piper ($PIPER_VOICE)")$([[ $WITH_XTTS -eq 1 ]] && echo ", xtts")$([[ $WITH_DEMUCS -eq 1 ]] && echo "  +demucs")
+  Ollama         $([[ $WITH_OLLAMA -eq 1 ]] && echo "$OLLAMA_URL, $LLM_MODEL" || echo "not installed (add --with-ollama)")
   Speaches       $([[ $WITH_SPEACHES -eq 1 ]] && echo "$SPEACHES_URL (service: jellydub-speaches)" || echo "not installed (add --with-speaches)")
   Plugin         ${PLUGIN_DIR:-not installed (--skip-plugin)}
   Test sample    $SAMPLE  (play it to hear the voice)
