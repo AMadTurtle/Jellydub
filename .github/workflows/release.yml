@@ -1,0 +1,32 @@
+# Push a tag like v1.8.0.0 (matching AssemblyVersion in the .csproj) to publish a release:
+# builds the plugin, attaches JellyDub_<version>.zip, and adds the version to manifest.json.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Check the tag matches the plugin version
+        run: |
+          v="$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' Jellyfin.Plugin.JellyDub/Jellyfin.Plugin.JellyDub.csproj)"
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != plugin version v$v"; exit 1; }
+      - name: Build, zip, update manifest
+        run: |
+          mkdir -p release; [ -f manifest.json ] && cp manifest.json release/manifest.json || true
+          ./make-manifest.sh --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" --out release
+      - name: Publish the release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "${GITHUB_REF_NAME}" release/JellyDub_*.zip --title "JellyDub ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Commit manifest.json
+        run: |
+          cp release/manifest.json manifest.json
+          git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
+          git add manifest.json; git commit -m "Update manifest for ${GITHUB_REF_NAME}"; git push origin HEAD:main

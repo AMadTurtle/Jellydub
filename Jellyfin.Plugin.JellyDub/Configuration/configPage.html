@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>JellyDub</title>
+</head>
+<body>
+<div id="JellyDubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage"
+     data-require="emby-input,emby-button,emby-select,emby-checkbox,emby-textarea">
+    <div data-role="content">
+        <div class="content-primary">
+
+            <h2 class="sectionTitle">JellyDub — AI dubs for anime</h2>
+
+            <!-- ------------------------------------------------ manual dub -->
+            <div class="verticalSection">
+                <h3 class="sectionTitle">Dub something now</h3>
+                <div class="jdManualHost"><div class="fieldDescription">Loading…</div></div>
+            </div>
+
+            <form id="JellyDubConfigForm">
+                <!-- ------------------------------------------------ what -->
+                <h3 class="sectionTitle">What to dub</h3>
+                <div class="inputContainer">
+                    <textarea is="emby-textarea" id="Libraries" label="Anime libraries (one per line)" rows="3"></textarea>
+                    <div class="fieldDescription">Library names exactly as shown in Jellyfin. Leave empty to rely on the Anime genre.</div>
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="IncludeAnimeGenreAnywhere" />
+                    <span>Also dub anything with the "Anime" genre in other libraries</span>
+                </label>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="SkipIfEnglishAudioExists" />
+                    <span>Skip items that already have an English audio track</span>
+                </label>
+
+                <!-- ------------------------------------------------ when -->
+                <h3 class="sectionTitle">When</h3>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="DubOnItemAdded" />
+                    <span>Dub new episodes automatically when they're added</span>
+                </label>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="ItemAddedDelaySeconds" min="0" label="Wait after an item is added (seconds)" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="ScheduledTaskMaxItems" min="0" label="Max items per scheduled run (0 = no limit)" />
+                    <div class="fieldDescription">The schedule itself is under Dashboard → Scheduled Tasks → JellyDub (nightly at 03:00 by default).</div>
+                </div>
+
+                <!-- ------------------------------------------------ how -->
+                <h3 class="sectionTitle">Engine</h3>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="PythonPath" label="Python interpreter" />
+                    <div class="fieldDescription">The venv with faster-whisper and your TTS engine, e.g. /opt/jellydub/venv/bin/python</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="SourceLanguage" label="Original language (ISO code, e.g. ja)" />
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" id="TranscribeWith" label="Transcribe and translate with">
+                        <option value="local">Whisper on this server (in JellyDub's Python environment)</option>
+                        <option value="speaches">Speaches server (set it up below)</option>
+                    </select>
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" id="WhisperModel" label="Whisper model (local)">
+                        <option value="large-v3">large-v3 (best; ~10 GB VRAM or slow on CPU)</option>
+                        <option value="large-v2">large-v2</option>
+                        <option value="medium">medium (good balance)</option>
+                        <option value="small">small (fast, rougher)</option>
+                    </select>
+                    <div class="fieldDescription">Turbo / distil models can't translate, so they aren't offered.</div>
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" id="Device" label="Run on">
+                        <option value="auto">Auto (GPU if available)</option>
+                        <option value="cuda">NVIDIA GPU</option>
+                        <option value="cpu">CPU</option>
+                    </select>
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" id="TtsEngine" label="Voice engine">
+                        <option value="chatterbox">Chatterbox: clones each character + emotion (best; NVIDIA GPU)</option>
+                        <option value="kokoro">Kokoro: natural stock voices, fast, a different voice per character</option>
+                        <option value="xtts">XTTS-v2: clones each character's voice (older)</option>
+                        <option value="piper">Piper: very light, CPU-friendly, one voice</option>
+                        <option value="speaches">Speaches server: stock voices (Kokoro), a different voice per character</option>
+                    </select>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="Voice" label="Voice" />
+                    <div class="fieldDescription">Kokoro: the main character's voice, e.g. af_heart or am_michael (others are picked by pitch). Piper: full path to a .onnx voice. XTTS: fallback speaker. Chatterbox: not used.</div>
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="SeparateVocals" />
+                    <span>Remove the Japanese voices with Demucs (strongly recommended)</span>
+                </label>
+                <div class="fieldDescription">Keeps the music and effects but swaps the voices. It's also what voice matching clones from: without it, the cloned voices come out muddy. Off: the Japanese voices stay faintly under the English, like a documentary voice-over.</div>
+
+                <h3 class="sectionTitle">Voices and acting</h3>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="CastVoices" />
+                    <span>Detect who's speaking: one consistent voice per character</span>
+                </label>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="CloneVoices" />
+                    <span>Chatterbox/XTTS: clone each character's original voice</span>
+                </label>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="Expressiveness" min="0" max="1" step="0.05" label="Expressiveness (0 = flat, 1 = follow the original acting as hard as possible)" />
+                    <div class="fieldDescription">Shouted lines are delivered louder and more intensely, whispers softer. 0.6 is a good start; try 0.8 for action-heavy shows.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="AccentControl" min="0" max="1" step="0.05" label="Chatterbox accent control (CFG weight)" />
+                    <div class="fieldDescription">Lower = less Japanese accent carried into the English voice, and slower pacing. 0.3 is a good default; 0 removes the most accent.</div>
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="BlendVoices" />
+                    <span>Blend voices into the scene (subtle room tone)</span>
+                </label>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="VoicePythonPath" label="Voice environment Python" />
+                    <div class="fieldDescription">Used for Chatterbox and speaker detection. Set up by install-ubuntu.sh at /opt/jellydub/venv-voice/bin/python</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="MaxSpeedup" min="1" max="2" step="0.05" label="Max speed-up for long lines" />
+                </div>
+
+                <!-- ------------------------------------------------ speaches -->
+                <h3 class="sectionTitle">Speaches server</h3>
+                <div class="fieldDescription" style="margin-bottom:1em">
+                    An OpenAI-compatible speech server. Install it with <code>sudo ./install-ubuntu.sh --with-speaches</code>,
+                    then pick it under "Transcribe and translate with" and/or "Voice engine" above.
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="SpeachesUrl" label="Server address" placeholder="http://127.0.0.1:8010" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="password" id="SpeachesApiKey" label="API key (only if your Speaches server has one)" autocomplete="off" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="SpeachesSttModel" label="Transcription model" />
+                    <div class="fieldDescription">Systran/faster-whisper-large-v3 is the best at translating Japanese. Turbo/distil models can't translate.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="SpeachesTtsModel" label="Voice model" />
+                    <div class="fieldDescription">speaches-ai/Kokoro-82M-v1.0-ONNX. Voice names are the same as Kokoro's (Voice setting above).</div>
+                </div>
+                <button is="emby-button" type="button" class="raised emby-button jdTestSpeaches"><span>Test connection</span></button>
+                <span class="jdSpeachesResult fieldDescription" style="margin-left:1em"></span>
+
+                <!-- ------------------------------------------------ web -->
+                <h3 class="sectionTitle">Web interface</h3>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="ShowItemPageButton" />
+                    <span>Add a Dub button to episode, season, series and movie pages (admins only)</span>
+                </label>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="RegisterPluginPage" />
+                    <span>Add a JellyDub page to the sidebar (admins only)</span>
+                </label>
+                <div class="fieldDescription">The Dub button needs the "File Transformation" plugin, the sidebar page also needs "Plugin Pages"
+                    (both from the iamparadox.dev plugin repository). Changes apply after restarting Jellyfin.</div>
+
+                <!-- ------------------------------------------------ output -->
+                <h3 class="sectionTitle">Output</h3>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="TrackTitle" label="Audio track name" />
+                    <div class="fieldDescription">Written next to the video as "Episode.&lt;name&gt;.en.mka". The video file is never modified.</div>
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="WriteSubtitles" />
+                    <span>Also save the English translation as subtitles</span>
+                </label>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="WorkDirectory" label="Scratch folder (optional)" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="ModelDirectory" label="Whisper model cache folder (optional)" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" id="TimeoutMinutes" min="5" label="Timeout per episode (minutes)" />
+                </div>
+
+                <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                    <span>Save</span>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            const pluginId = '6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41';
+            const textFields = ['Libraries', 'PythonPath', 'SourceLanguage', 'WhisperModel', 'Device', 'TtsEngine',
+                'Voice', 'TrackTitle', 'WorkDirectory', 'ModelDirectory', 'VoicePythonPath', 'TranscribeWith',
+                'SpeachesUrl', 'SpeachesApiKey', 'SpeachesSttModel', 'SpeachesTtsModel'];
+            const numberFields = ['ItemAddedDelaySeconds', 'ScheduledTaskMaxItems', 'MaxSpeedup', 'TimeoutMinutes',
+                'Expressiveness', 'AccentControl'];
+            const boolFields = ['IncludeAnimeGenreAnywhere', 'SkipIfEnglishAudioExists', 'DubOnItemAdded',
+                'CloneVoices', 'SeparateVocals', 'WriteSubtitles', 'CastVoices', 'BlendVoices',
+                'ShowItemPageButton', 'RegisterPluginPage'];
+
+            // Jellyfin keeps up to three pages in the DOM, so there can be an older copy of this page.
+            // Bind to every copy that isn't bound yet, and always work inside the copy an event came from.
+            function withJellyDub(cb) {
+                if (window.JellyDub) { cb(window.JellyDub); return; }
+                const s = document.createElement('script');
+                s.src = ApiClient.getUrl('JellyDub/web.js');
+                s.onload = function () { cb(window.JellyDub); };
+                s.onerror = function () { cb(null); };
+                document.head.appendChild(s);
+            }
+
+            function bind(page) {
+                page.dataset.jdBound = '1';
+                const $ = sel => page.querySelector(sel);
+
+                function load() {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        textFields.forEach(f => $('#' + f).value = config[f] ?? '');
+                        numberFields.forEach(f => $('#' + f).value = config[f]);
+                        boolFields.forEach(f => $('#' + f).checked = !!config[f]);
+                    }).finally(Dashboard.hideLoadingMsg);
+                }
+
+                $('#JellyDubConfigForm').addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        textFields.forEach(f => config[f] = $('#' + f).value.trim());
+                        numberFields.forEach(f => config[f] = Number($('#' + f).value));
+                        boolFields.forEach(f => config[f] = $('#' + f).checked);
+                        return ApiClient.updatePluginConfiguration(pluginId, config);
+                    }).then(Dashboard.processPluginConfigurationUpdateResult)
+                      .catch(function () { Dashboard.hideLoadingMsg(); Dashboard.alert('Saving failed.'); });
+                    return false;
+                });
+
+                $('.jdTestSpeaches').addEventListener('click', function () {
+                    const out = $('.jdSpeachesResult');
+                    out.textContent = 'Testing…';
+                    withJellyDub(function (JD) {
+                        if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
+                        JD.api('GET', 'JellyDub/Speaches/Test', {
+                            url: $('#SpeachesUrl').value.trim(),
+                            key: $('#SpeachesApiKey').value.trim(),
+                            stt: $('#SpeachesSttModel').value.trim(),
+                            tts: $('#SpeachesTtsModel').value.trim()
+                        }).then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
+                          .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
+                    });
+                });
+
+                page.addEventListener('pageshow', function () {
+                    load();
+                    withJellyDub(function (JD) {
+                        const host = $('.jdManualHost');
+                        if (JD) JD.mountManual(host);
+                        else host.innerHTML = '<div class="fieldDescription">Could not load JellyDub\'s script. Restart Jellyfin after installing the plugin.</div>';
+                    });
+                });
+            }
+
+            document.querySelectorAll('#JellyDubConfigPage:not([data-jd-bound])').forEach(bind);
+        })();
+    </script>
+</div>
+</body>
+</html>

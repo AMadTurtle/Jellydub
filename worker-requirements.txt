@@ -1,0 +1,19 @@
+# Core: speech recognition + translation
+faster-whisper>=1.1
+numpy
+
+# Pick at least one voice engine (Kokoro is the default)
+kokoro>=0.9
+soundfile
+# piper-tts            # light CPU voices: pip install piper-tts, then download a .onnx voice
+# coqui-tts            # XTTS-v2 voice cloning (maintained fork of Coqui TTS; needs PyTorch, GPU recommended)
+
+# Remove the original Japanese voices (strongly recommended for voice cloning) (Settings -> "Remove the Japanese voices")
+demucs>=4.1
+
+# NVIDIA GPU for faster-whisper (CUDA 12):
+# nvidia-cublas-cu12
+# nvidia-cudnn-cu12==9.*
+
+# Chatterbox voice cloning + speaker detection live in a SEPARATE venv (/opt/jellydub/venv-voice):
+#   chatterbox-tts   (pins torch 2.6 / transformers 5.2; see README)

@@ -1,0 +1,16 @@
+---
+name: "JellyDub"
+guid: "6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41"
+version: "1.8.0.0"
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+overview: "AI English dubs for anime"
+description: >
+  Transcribes and translates the original audio with Whisper, voices it with
+  Kokoro, Piper or XTTS-v2, and adds it as an extra audio track. Runs on new
+  items, on a schedule, or on demand.
+category: "General"
+owner: "you"
+artifacts:
+  - "Jellyfin.Plugin.JellyDub.dll"
+changelog: "Initial release"

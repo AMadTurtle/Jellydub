@@ -1,0 +1,4 @@
+release/
+bin/
+obj/
+__pycache__/

@@ -1,0 +1,23 @@
+<div class="jellydubSidebarPage" style="max-width:60em;margin:0 auto">
+    <h2 class="sectionTitle">JellyDub: AI English dubs</h2>
+    <p class="fieldDescription">
+        Dub a series, season, episode or movie. Jobs run one at a time on the server.
+        <a is="emby-linkbutton" class="button-link" href="#/configurationpage?name=JellyDub">JellyDub settings</a>
+    </p>
+    <div class="jdManualHost"></div>
+</div>
+<script>
+    (function () {
+        // Plugin Pages inserts this fragment into the page; mount into the newest copy.
+        const hosts = document.querySelectorAll('.jellydubSidebarPage .jdManualHost:not([data-jd-mounted])');
+        const host = hosts[hosts.length - 1];
+        if (!host) return;
+        function mount() { window.JellyDub.mountManual(host); }
+        if (window.JellyDub) { mount(); return; }
+        const s = document.createElement('script');
+        s.src = ApiClient.getUrl('JellyDub/web.js');
+        s.onload = mount;
+        s.onerror = function () { host.textContent = 'Could not load JellyDub. Is the plugin installed and Jellyfin restarted?'; };
+        document.head.appendChild(s);
+    })();
+</script>

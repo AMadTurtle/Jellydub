@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Jellyfin 12.x runs on .NET 10 (10.11 on net9.0, 10.10 on net8.0). The installer passes
+         both values for your server:  dotnet publish -p:JellyfinVersion=12.4.0 -p:JellyfinTfm=net10.0 -->
+    <JellyfinVersion Condition="'$(JellyfinVersion)' == ''">12.4.0</JellyfinVersion>
+    <JellyfinTfm Condition="'$(JellyfinTfm)' == ''">net10.0</JellyfinTfm>
+    <TargetFramework>$(JellyfinTfm)</TargetFramework>
+    <RootNamespace>Jellyfin.Plugin.JellyDub</RootNamespace>
+    <AssemblyVersion>1.8.0.0</AssemblyVersion>
+    <FileVersion>1.8.0.0</FileVersion>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Must match your server's version, or the plugin shows as "NotSupported". -->
+    <PackageReference Include="Jellyfin.Controller" Version="$(JellyfinVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Configuration\configPage.html" />
+    <EmbeddedResource Include="Configuration\configPage.html" />
+    <None Remove="Worker\jellydub.py" />
+    <EmbeddedResource Include="Worker\jellydub.py" />
+    <None Remove="Worker\voicebox.py" />
+    <EmbeddedResource Include="Web\jellydub-web.js" />
+    <EmbeddedResource Include="Web\jellydub-page.html" />
+    <EmbeddedResource Include="Worker\voicebox.py" />
+  </ItemGroup>
+
+</Project>
