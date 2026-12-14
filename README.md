@@ -1,5 +1,5 @@
 # JellyDub: AI English dubs for anime in Jellyfin
-
+Disclaimer: This is for legally acquired media(as a lot of older titles do not have dubs). Use at your own risk. 
 JellyDub adds an **English (AI Dub)** audio track to anime episodes and movies. You pick it in
 the audio menu like any other dub. Your video files are never modified: the dub is saved as a
 sidecar file next to each episode.
