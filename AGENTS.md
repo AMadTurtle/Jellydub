@@ -1,0 +1,63 @@
+# AGENTS.md: guide for AI agents working on JellyDub
+
+JellyDub is a Jellyfin plugin (C#, net10.0, Jellyfin 12.4) that makes an English AI dub audio track for
+anime. A Python worker does the heavy lifting; the plugin queues jobs, launches the worker and serves UI.
+Read `README.md` for user-facing behaviour. This file is for changing the code.
+
+## Layout
+| Path | Role |
+|---|---|
+| `Jellyfin.Plugin.JellyDub/Plugin.cs`, `PluginServiceRegistrator.cs` | Entry, DI. Plugin writes the embedded worker to `<data>/jellydub/` |
+| `Configuration/PluginConfiguration.cs` + `configPage.html` | Settings. **Every setting needs a property, an input id and an entry in the page script's field lists** (a typo fails silently) |
+| `Services/` | `DubQueue` (one job at a time), `DubWorkerService`, `WorkerRunner` (launches Python, parses `JELLYDUB_STAGE/PROGRESS` lines), `LibraryWatcher`, `DubEligibility`, `WebIntegration` |
+| `Api/JellyDubController.cs` | `/JellyDub/*` endpoints, admin-only (policy `RequiresElevation`) except `web.js` |
+| `Web/jellydub-web.js`, `jellydub-page.html` | Browser script and Plugin Pages fragment (embedded resources) |
+| `Worker/jellydub.py` | Pipeline: extract, Demucs, transcribe/translate, cast, emotion, TTS, time-fit, mix |
+| `Worker/voicebox.py` | Chatterbox + speaker embeddings; runs in a **separate venv** (`/opt/jellydub/venv-voice`) |
+| `install-ubuntu.sh` | Idempotent Ubuntu installer; also the real compile test |
+| `make-manifest.sh`, `.github/workflows/release.yml` | Jellyfin plugin-repository manifest and tag-triggered release |
+| `fix-execstack.py` | Clears exec-stack flag on ctranslate2 libs (Speaches fails to start on new kernels otherwise) |
+
+## Rules of the project
+- **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
+  `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, the installer's `meta.json`
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v1.8.0.0`).
+- Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
+- Never write a silent or NaN dub; fail the job loudly (worker checks this).
+- Admin-only: the API returns 403 for non-admins; client-side hiding is cosmetic.
+- Keep `/etc`, models and venvs out of the repo. Worker runs as the `jellyfin` user.
+
+## Verify before claiming done
+The sandbox usually has **no dotnet** and no network to NuGet, so C# cannot be compiled there.
+- C#: check APIs against the Jellyfin v12.4 source; say plainly that it is uncompiled. Real compile happens in
+  `install-ubuntu.sh` or the GitHub release workflow.
+- Python: `python3 -m py_compile Worker/*.py`; run the stub-episode tests (fake voicebox, fake Speaches HTTP server).
+- JS: `node --check Web/jellydub-web.js` and on the script extracted from `configPage.html`.
+- Shell: `bash -n install-ubuntu.sh`, `bash -n make-manifest.sh`.
+- Cross-check settings fields (JS list vs input ids vs C# properties).
+
+## Gotchas learned the hard way
+- **ffmpeg under a tty/`timeout` stops on SIGTTIN.** Always `-nostdin` and `stdin=DEVNULL` for child processes (`no_tty()` in the worker, `</dev/null` in the installer).
+- **`timeout` can't run shell functions.** Put the work in a script file.
+- **Chatterbox** pins torch 2.6, needs its own venv and `setuptools<81` (resemble-perth watermarker is `None` otherwise: `'NoneType' object is not callable` on every line). `ensure_watermarker()` falls back with a warning.
+- **A failed TTS line must not become silence:** the worker fails the job if >25% of lines fail (or 5+ early).
+- **Jellyfin web keeps up to 3 page containers**, so `document.querySelector('#JellyDubConfigPage')` can return a stale copy. Bind per page element, scope selectors, always `.catch`.
+- **Item-page button must not call the server on page load.** `Items/{id}/Info` walks every episode of a series; calling it on each DOM mutation hung series pages (black screen, v1.6). The menu fetches on click.
+- **Plugin Pages `isEnabled` can't see the user**, so admin-only sidebar is: script removes the link for non-admins and the API 403s. Off by default (`RegisterPluginPage`), as is `ShowItemPageButton`.
+- **File Transformation / Plugin Pages integration is by reflection** (`WebIntegration`): their parameter type is their own Newtonsoft `JObject`, built via its `Parse(string)`. Both plugins are optional; absence is not an error.
+- **Speaches** (pinned commit in the installer): `/v1/audio/translations` has no language field; TTS has no cloning. It uses port **8010** (8000 is taken on the owner's server). ctranslate2 4.5 needs `fix-execstack.py` on Linux 6.x/new glibc. Service: `jellydub-speaches`.
+- **API key for Speaches goes in env `JELLYDUB_SPEACHES_API_KEY`, never argv.**
+- HF downloads can stall: installer sets `HF_HUB_DOWNLOAD_TIMEOUT`, retries with `HF_HUB_DISABLE_XET=1`, runs workers offline (`HF_HUB_OFFLINE=1`).
+- NVIDIA 590 drivers drop Maxwell/Pascal/Volta (580 is last); PyTorch dropped Volta from cu128 from 2.11.
+
+## Environment facts (owner's server)
+Bare-metal Jellyfin 12.4 on Ubuntu 26.04, Quadro RTX 4000 8 GB (sm_75). Expect 20-40 min per episode with
+Chatterbox. Another app already uses port 8000.
+
+## Releasing
+1. Bump versions (all places above) by 0.1, update README Versions, run the checks.
+2. Commit to `main`, then `git tag v<version> && git push origin v<version>`.
+3. The Release workflow builds, attaches `JellyDub_<version>.zip`, and commits `manifest.json`.
+   Repo must be public for Jellyfin to fetch it. Catalogue URL:
+   `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`.
+4. Users still run `install-ubuntu.sh` for the Python side.

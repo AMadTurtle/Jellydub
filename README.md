@@ -304,5 +304,6 @@ Jellyfin.Plugin.JellyDub/
   Web/                            item-page button script, Plugin Pages fragment
   Services/WebIntegration.cs      registers with File Transformation / Plugin Pages
   Worker/voicebox.py              Chatterbox + speaker embeddings, runs in venv-voice
+AGENTS.md, CLAUDE.md          guide for AI agents working on the code
 Dockerfile, worker-requirements.txt, build.yaml
 ```
