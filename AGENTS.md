@@ -21,9 +21,10 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
   `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, the installer's `meta.json`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v1.9.0.0`).
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.0.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
+- **Secrets never go in URLs or argv:** keys travel in request bodies (browser to plugin) and environment variables (plugin to worker). Endpoints that fetch an admin-typed URL must refuse link-local/metadata addresses and not follow redirects.
 - Admin-only: the API returns 403 for non-admins; client-side hiding is cosmetic.
 - Keep `/etc`, models and venvs out of the repo. Worker runs as the `jellyfin` user.
 

@@ -285,11 +285,11 @@
                     out.textContent = 'Testing…';
                     withJellyDub(function (JD) {
                         if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
-                        JD.api('GET', 'JellyDub/Speaches/Test', {
-                            url: $('#SpeachesUrl').value.trim(),
-                            key: $('#SpeachesApiKey').value.trim(),
-                            stt: $('#SpeachesSttModel').value.trim(),
-                            tts: $('#SpeachesTtsModel').value.trim()
+                        JD.api('POST', 'JellyDub/Speaches/Test', null, {
+                            Url: $('#SpeachesUrl').value.trim(),
+                            Key: $('#SpeachesApiKey').value.trim(),
+                            Stt: $('#SpeachesSttModel').value.trim(),
+                            Tts: $('#SpeachesTtsModel').value.trim()
                         }).then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
                           .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
                     });
@@ -305,7 +305,7 @@
                     out.textContent = 'Testing (the first answer can take a minute while the model loads)…';
                     withJellyDub(function (JD) {
                         if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
-                        JD.api('GET', 'JellyDub/Llm/Test', { url: url, key: key, model: $('#LlmModel').value.trim() })
+                        JD.api('POST', 'JellyDub/Llm/Test', null, { Url: url, Key: key, Model: $('#LlmModel').value.trim() })
                           .then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
                           .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
                     });

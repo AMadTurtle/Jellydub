@@ -58,7 +58,7 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 On a server where Jellyfin was installed from the official Jellyfin apt repository:
 
 ```bash
-unzip jellyfin-plugin-jellydub-1.9.zip && cd jellyfin-plugin-jellydub
+unzip jellyfin-plugin-jellydub-2.0.zip && cd jellyfin-plugin-jellydub
 sudo ./install-ubuntu.sh            # add --all for Piper and XTTS too, --with-speaches for Speaches
 ```
 
@@ -89,7 +89,7 @@ dotnet publish -c Release -o ../dist
 ```
 
 Copy `dist/Jellyfin.Plugin.JellyDub.dll` into a new folder in your Jellyfin plugins directory, e.g.
-`/config/plugins/JellyDub_1.9.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
+`/config/plugins/JellyDub_2.0.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
 (Debian/Ubuntu). Then restart Jellyfin.
 
 > Build against your server's exact version. The default is Jellyfin 12.4 on .NET 10. For other
@@ -204,7 +204,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v1.9.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_1.9.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.0.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.0.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -283,6 +283,9 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.0**: security hardening. The *Test connection* / *Test model* buttons now send API keys in the request body
+  instead of the URL (so they don't show up in Jellyfin's or a proxy's access logs), refuse link-local and cloud-metadata
+  addresses, don't follow redirects and no longer echo the server's reply body.
 - **1.9**: English subtitles as the script (sidecar or embedded, signs/songs/SDH filtered), a language-model rewrite
   for natural, speakable dialogue (Ollama, Speaches or any OpenAI-compatible server), installer option `--with-ollama`.
 - **1.8**: fixes series pages going to a black screen. The item-page Dub button asked the server about the whole series on every page change; it no longer makes any request until you open its menu. The button is now off by default (*Add a Dub button to item pages* in the settings).

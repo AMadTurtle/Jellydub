@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -26,13 +27,11 @@ public class JellyDubController : ControllerBase
 {
     private readonly ILibraryManager _libraryManager;
     private readonly DubQueue _queue;
-    private readonly IHttpClientFactory _httpClientFactory;
 
-    public JellyDubController(ILibraryManager libraryManager, DubQueue queue, IHttpClientFactory httpClientFactory)
+    public JellyDubController(ILibraryManager libraryManager, DubQueue queue)
     {
         _libraryManager = libraryManager;
         _queue = queue;
-        _httpClientFactory = httpClientFactory;
     }
 
     /// <summary>Dub one episode/movie, or every episode of a series or season.</summary>
@@ -164,21 +163,25 @@ public class JellyDubController : ControllerBase
     public ActionResult Page() => Resource("jellydub-page.html", "text/html");
 
     /// <summary>Checks a Speaches server from the settings page: reachable, and are the models downloaded?</summary>
-    [HttpGet("Speaches/Test")]
-    public async Task<ActionResult> TestSpeaches(
-        [FromQuery] string? url,
-        [FromQuery] string? key,
-        [FromQuery] string? stt,
-        [FromQuery] string? tts)
+    [HttpPost("Speaches/Test")]
+    public async Task<ActionResult> TestSpeaches([FromBody] SpeachesTestRequest request)
     {
+        var url = request.Url;
+        var key = request.Key;
+        var stt = request.Stt;
+        var tts = request.Tts;
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var baseUri)
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
             return Ok(new { Ok = false, Message = "Enter the server address, e.g. http://127.0.0.1:8010" });
         }
 
-        using var http = _httpClientFactory.CreateClient();
-        http.Timeout = TimeSpan.FromSeconds(10);
+        if (IsBlockedTarget(baseUri))
+        {
+            return Ok(new { Ok = false, Message = BlockedMessage });
+        }
+
+        using var http = CreateTestClient(TimeSpan.FromSeconds(10));
         if (!string.IsNullOrWhiteSpace(key))
         {
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
@@ -225,12 +228,12 @@ public class JellyDubController : ControllerBase
     }
 
     /// <summary>Checks the language model from the settings page by asking it for one word.</summary>
-    [HttpGet("Llm/Test")]
-    public async Task<ActionResult> TestLlm(
-        [FromQuery] string? url,
-        [FromQuery] string? key,
-        [FromQuery] string? model)
+    [HttpPost("Llm/Test")]
+    public async Task<ActionResult> TestLlm([FromBody] LlmTestRequest request)
     {
+        var url = request.Url;
+        var key = request.Key;
+        var model = request.Model;
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
@@ -247,8 +250,12 @@ public class JellyDubController : ControllerBase
             : baseUrl.EndsWith("/v1", StringComparison.Ordinal) ? baseUrl + "/chat/completions"
             : baseUrl + "/v1/chat/completions";
 
-        using var http = _httpClientFactory.CreateClient();
-        http.Timeout = TimeSpan.FromMinutes(3);   // the first request loads the model
+        if (IsBlockedTarget(uri))
+        {
+            return Ok(new { Ok = false, Message = BlockedMessage });
+        }
+
+        using var http = CreateTestClient(TimeSpan.FromMinutes(3));   // the first request loads the model
         if (!string.IsNullOrWhiteSpace(key))
         {
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
@@ -269,7 +276,7 @@ public class JellyDubController : ControllerBase
             if (!res.IsSuccessStatusCode)
             {
                 var hint = (int)res.StatusCode == 404 ? " (is the model downloaded? e.g. ollama pull " + model.Trim() + ")" : string.Empty;
-                return Ok(new { Ok = false, Message = $"The server answered {(int)res.StatusCode}{hint}: {(text.Length > 200 ? text[..200] : text)}" });
+                return Ok(new { Ok = false, Message = $"The server answered {(int)res.StatusCode}{hint}." });
             }
 
             using var doc = JsonDocument.Parse(text);
@@ -281,6 +288,40 @@ public class JellyDubController : ControllerBase
             return Ok(new { Ok = false, Message = "Couldn't get an answer: " + ex.Message });
         }
     }
+
+    private const string BlockedMessage = "That address isn't allowed (link-local and cloud-metadata addresses are refused).";
+
+    /// <summary>The test buttons make the server fetch an address an admin typed. Refuse the addresses that expose cloud
+    /// credentials (link-local, including 169.254.169.254) and never follow redirects to other places.</summary>
+    private static bool IsBlockedTarget(Uri uri)
+    {
+        var host = uri.Host.Trim('[', ']');
+        if (host.Equals("metadata.google.internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!IPAddress.TryParse(host, out var ip))
+        {
+            return false;
+        }
+
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.IsIPv6LinkLocal || ip.IsIPv6Multicast)
+        {
+            return true;
+        }
+
+        var b = ip.GetAddressBytes();
+        return b.Length == 4 && ((b[0] == 169 && b[1] == 254) || b[0] >= 224);
+    }
+
+    private static HttpClient CreateTestClient(TimeSpan timeout) =>
+        new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = timeout };
 
     [HttpDelete("Items/{itemId}/Dub")]
     public ActionResult Cancel([FromRoute] Guid itemId) =>
@@ -371,4 +412,33 @@ public class JellyDubController : ControllerBase
             // in use; the job will skip as already dubbed
         }
     }
+}
+
+/// <summary>Body of the Speaches connection test (the key is never put in the URL).</summary>
+public sealed class SpeachesTestRequest
+{
+    /// <summary>Gets or sets the server address.</summary>
+    public string? Url { get; set; }
+
+    /// <summary>Gets or sets the API key.</summary>
+    public string? Key { get; set; }
+
+    /// <summary>Gets or sets the transcription model.</summary>
+    public string? Stt { get; set; }
+
+    /// <summary>Gets or sets the voice model.</summary>
+    public string? Tts { get; set; }
+}
+
+/// <summary>Body of the language-model test.</summary>
+public sealed class LlmTestRequest
+{
+    /// <summary>Gets or sets the server address.</summary>
+    public string? Url { get; set; }
+
+    /// <summary>Gets or sets the API key.</summary>
+    public string? Key { get; set; }
+
+    /// <summary>Gets or sets the model name.</summary>
+    public string? Model { get; set; }
 }

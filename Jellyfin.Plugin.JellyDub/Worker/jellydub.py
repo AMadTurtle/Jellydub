@@ -23,7 +23,7 @@ Progress is reported on stdout as lines the Jellyfin plugin parses:
 """
 from __future__ import annotations
 
-__version__ = "1.9"   # keep in step with AssemblyVersion in the .csproj
+__version__ = "2.0"   # keep in step with AssemblyVersion in the .csproj
 
 import argparse
 import json

@@ -537,7 +537,7 @@ if [[ $SKIP_PLUGIN -eq 0 ]]; then
   cat > "$PLUGIN_DIR/meta.json" <<EOF
 {
   "category": "General",
-  "changelog": "1.9: subtitles as the script, language-model rewrite (Ollama/Speaches). 1.8: fix series pages hanging (item-page button off by default). 1.7: Plugin Pages sidebar page off by default. 1.6: fix Speaches failing to start on new kernels. 1.5: Speaches support, working manual dubbing, item-page button and Plugin Pages sidebar page",
+  "changelog": "2.0: test buttons send keys in the request body and refuse link-local addresses. 1.9: subtitles as the script, language-model rewrite (Ollama/Speaches). 1.8: fix series pages hanging (item-page button off by default). 1.7: Plugin Pages sidebar page off by default. 1.6: fix Speaches failing to start on new kernels. 1.5: Speaches support, working manual dubbing, item-page button and Plugin Pages sidebar page",
   "description": "Generates AI English dub audio tracks for anime with Whisper and text-to-speech.",
   "guid": "6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41",
   "name": "JellyDub",

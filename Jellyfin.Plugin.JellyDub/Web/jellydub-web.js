@@ -24,7 +24,7 @@
     }
 
     /** Calls JellyDub's API. Rejects with a readable message. */
-    JD.api = function (method, path, query) {
+    JD.api = function (method, path, query, body) {
         const api = client();
         if (!api) {
             return Promise.reject(new Error('Not signed in.'));
@@ -32,6 +32,10 @@
         const opts = { type: method, url: api.getUrl(path, query || {}) };
         if (method === 'GET' || method === 'POST') {
             opts.dataType = 'json';
+        }
+        if (body !== undefined) {          // secrets and other data go in the body, never in the URL
+            opts.data = JSON.stringify(body);
+            opts.contentType = 'application/json';
         }
         return api.ajax(opts).catch(function (err) {
             const status = err && (err.status || (err.response && err.response.status));
