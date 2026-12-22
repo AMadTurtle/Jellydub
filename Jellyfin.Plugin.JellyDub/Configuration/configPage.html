@@ -164,8 +164,38 @@
                 <div class="inputContainer">
                     <input is="emby-input" type="password" id="LlmApiKey" label="API key (other servers only, if needed)" autocomplete="off" />
                 </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="RewriteLines" />
+                    <span>Rewrite each line as natural spoken English</span>
+                </label>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="EmphasizeWords" />
+                    <span>Let the model direct each line: how to act it and which words to stress</span>
+                </label>
                 <button is="emby-button" type="button" class="raised emby-button jdTestLlm"><span>Test model</span></button>
                 <span class="jdLlmResult fieldDescription" style="margin-left:1em"></span>
+
+                <h3 class="sectionTitle">Emphasis and pronunciation</h3>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="MatchEmphasis" />
+                    <span>Copy the original actor's stress and pauses onto the English words</span>
+                </label>
+                <div class="fieldDescription" style="margin-bottom:1em">
+                    Measures where each line got louder, higher or paused, and leans on the English word at the same point.
+                    It is a rough match, since word order differs between Japanese and English. When the model also picked
+                    words to stress, the ones the actor leaned on too get extra weight. Stress marks work with Kokoro.
+                </div>
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" id="EmphasisCaps" />
+                    <span>Write stressed words in capitals for Chatterbox and XTTS (experimental)</span>
+                </label>
+                <div class="inputContainer">
+                    <textarea is="emby-textarea" id="Pronunciations" label="How to say names and terms (one per line: term = how to say it)" rows="5"></textarea>
+                    <div class="fieldDescription">
+                        Example: <code>Kamehameha = kah-meh-hah-meh-hah</code>. With Kokoro you can also give phonemes between slashes:
+                        <code>Tanaka = /tɑːnɑːkɑː/</code>. The model also suggests how to say names it finds; your lines win.
+                    </div>
+                </div>
 
                 <!-- ------------------------------------------------ speaches -->
                 <h3 class="sectionTitle">Speaches server</h3>
@@ -236,12 +266,13 @@
             const textFields = ['Libraries', 'PythonPath', 'SourceLanguage', 'WhisperModel', 'Device', 'TtsEngine',
                 'Voice', 'TrackTitle', 'WorkDirectory', 'ModelDirectory', 'VoicePythonPath', 'TranscribeWith',
                 'SpeachesUrl', 'SpeachesApiKey', 'SpeachesSttModel', 'SpeachesTtsModel',
-                'ScriptFrom', 'LlmBackend', 'LlmUrl', 'LlmModel', 'LlmApiKey'];
+                'ScriptFrom', 'LlmBackend', 'LlmUrl', 'LlmModel', 'LlmApiKey', 'Pronunciations'];
             const numberFields = ['ItemAddedDelaySeconds', 'ScheduledTaskMaxItems', 'MaxSpeedup', 'TimeoutMinutes',
                 'Expressiveness', 'AccentControl'];
             const boolFields = ['IncludeAnimeGenreAnywhere', 'SkipIfEnglishAudioExists', 'DubOnItemAdded',
                 'CloneVoices', 'SeparateVocals', 'WriteSubtitles', 'CastVoices', 'BlendVoices',
-                'ShowItemPageButton', 'RegisterPluginPage', 'KeepHonorifics'];
+                'ShowItemPageButton', 'RegisterPluginPage', 'KeepHonorifics',
+                'RewriteLines', 'EmphasizeWords', 'MatchEmphasis', 'EmphasisCaps'];
 
             // Jellyfin keeps up to three pages in the DOM, so there can be an older copy of this page.
             // Bind to every copy that isn't bound yet, and always work inside the copy an event came from.

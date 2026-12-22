@@ -42,6 +42,7 @@ python3 - "$OUT/manifest.json" "$VERSION" "$TARGET_ABI" "$URL/JellyDub_$VERSION.
 import json, os, sys, datetime
 path, version, abi, src, md5 = sys.argv[1:6]
 changelog = {
+ "2.1.0.0": "Word emphasis, story-aware direction, pronunciation notes",
  "2.0.0.0": "Security hardening of the test buttons (keys no longer in URLs)",
  "1.9.0.0": "Subtitles as the script, language-model rewrite (Ollama/Speaches), --with-ollama",
  "1.8.0.0": "Fix series pages hanging; item-page button off by default",

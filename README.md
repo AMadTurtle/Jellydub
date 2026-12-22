@@ -58,7 +58,7 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 On a server where Jellyfin was installed from the official Jellyfin apt repository:
 
 ```bash
-unzip jellyfin-plugin-jellydub-2.0.zip && cd jellyfin-plugin-jellydub
+unzip jellyfin-plugin-jellydub-2.1.zip && cd jellyfin-plugin-jellydub
 sudo ./install-ubuntu.sh            # add --all for Piper and XTTS too, --with-speaches for Speaches
 ```
 
@@ -89,7 +89,7 @@ dotnet publish -c Release -o ../dist
 ```
 
 Copy `dist/Jellyfin.Plugin.JellyDub.dll` into a new folder in your Jellyfin plugins directory, e.g.
-`/config/plugins/JellyDub_2.0.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
+`/config/plugins/JellyDub_2.1.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
 (Debian/Ubuntu). Then restart Jellyfin.
 
 > Build against your server's exact version. The default is Jellyfin 12.4 on .NET 10. For other
@@ -171,6 +171,31 @@ Pick the model server in the settings:
 
 The *Test model* button asks the model for one word. Hand-edited `--segments-json` scripts are never rewritten.
 
+## Emphasis and understanding the words (optional)
+
+Three things work together so the dub leans on the right words:
+
+1. **Story context.** With a language model on, it first reads the script (a sample for long episodes) and writes a short brief:
+   what's happening, who the characters are, and how names and techniques should be said. The brief goes into every later request,
+   so idioms, jokes, pronouns and names come out right, and it feeds the pronunciation notes below.
+2. **Direction.** The model then goes through the lines as a director: for each one a *style* (normal, shout, whisper, question,
+   sarcastic, sad, happy, angry, tender, urgent) and the one to three *words to stress*. Style changes how much emotion the voice gets
+   and how loud the line is; a *question* gets its question mark. Needs *Let the model direct each line* (on by default with a model).
+3. **The original actor.** *Copy the original actor's stress and pauses* measures each Japanese line for where it got louder or higher
+   and where the actor paused, and maps those positions onto the English words. A word the model chose that the actor also leaned on is
+   stressed harder; if the model chose nothing, the strongest peak is used. A pause in the original becomes a comma at the matching spot.
+   It's a rough match, because Japanese and English word order differ, so treat it as a nudge.
+
+How stress is applied depends on the voice engine: **Kokoro** reads `[word](+1)` stress marks. **Chatterbox, XTTS, Piper and Speaches** have
+no stress control, so they get the style (emotion, loudness), question marks and pause commas only; *Write stressed words in capitals*
+(experimental) tries capitals on Chatterbox and XTTS.
+
+**Pronunciation notes** (*Emphasis and pronunciation* in the settings): one `term = how to say it` per line, e.g. `Kamehameha = kah-meh-hah-meh-hah`.
+For Kokoro a value between slashes is read as phonemes: `Tanaka = /tɑːnɑːkɑː/`. Your lines beat the model's suggestions.
+
+**Editing by hand.** `--dump-segments lines.json` now includes `style`, `stress` (words) and `pause_after` (word numbers from 0) per
+line. Edit them and re-run with `--segments-json`; lines that already have a style or stress words are not re-directed.
+
 ## Speaches (optional)
 
 [Speaches](https://github.com/speaches-ai/speaches) is an OpenAI-compatible speech server. With
@@ -204,7 +229,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.0.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.0.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.1.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.1.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -274,6 +299,9 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 - **No Dub button on item pages or no sidebar entry.** Install File Transformation and Plugin Pages, restart Jellyfin, and make sure you're signed in as an administrator.
 - **"no usable English subtitles found".** Set the script source to *Subtitles if found, otherwise Whisper*, or add an English `.srt`/`.ass` named like the video. Tracks with fewer than 10 dialogue lines are ignored.
 - **"can't reach the language model".** `systemctl status ollama`, then *Test model* in the settings. For Speaches the address is Speaches' own; Ollama must be running behind it.
+- **Stress or pauses sound wrong.** Turn off *Copy the original actor's stress and pauses*, or edit `style`/`stress`/`pause_after` in a
+  `--dump-segments` file. Stress marks only affect Kokoro. If Kokoro reads `[word](+1)` aloud or garbles a line, tell me; it falls back to plain text when the engine errors.
+- **A name is pronounced wrong.** Add `Name = respelling` under *How to say names and terms*.
 - **Rewritten lines sound too different.** Try a bigger model, or turn the rewrite off and rely on subtitles alone.
 - **Speaches: "can't reach Speaches".** `systemctl status jellydub-speaches` and `journalctl -u jellydub-speaches -n 50`.
 - **Detailed logs.** Jellyfin's log at debug level for `Jellyfin.Plugin.JellyDub` shows the worker's full output.
@@ -283,6 +311,8 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.1**: emphasis and understanding. A story brief for the language model, per-line direction (style and stressed words), the original
+  actor's stress and pauses copied onto the English words, a pronunciation dictionary, and Kokoro stress marks. Ollama now gets an 8192-token context.
 - **2.0**: security hardening. The *Test connection* / *Test model* buttons now send API keys in the request body
   instead of the URL (so they don't show up in Jellyfin's or a proxy's access logs), refuse link-local and cloud-metadata
   addresses, don't follow redirects and no longer echo the server's reply body.

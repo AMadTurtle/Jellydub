@@ -119,6 +119,21 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets the API key for the "custom" backend (passed to the worker by environment).</summary>
     public string LlmApiKey { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets a value indicating whether the language model rewrites lines as natural dialogue (needs a model server).</summary>
+    public bool RewriteLines { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether the language model directs each line: how to act it and which words to stress (needs a model server).</summary>
+    public bool EmphasizeWords { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether the original actor's stress and pauses are copied onto the English words.</summary>
+    public bool MatchEmphasis { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether stressed words are written in capitals for Chatterbox and XTTS (experimental).</summary>
+    public bool EmphasisCaps { get; set; } = false;
+
+    /// <summary>Gets or sets pronunciation notes, one "term = how to say it" per line. A /phonemes/ value works with Kokoro.</summary>
+    public string Pronunciations { get; set; } = string.Empty;
+
     // ---- Web integration ----
 
     /// <summary>Gets or sets a value indicating whether admins get a Dub button on item pages (needs the File Transformation plugin).</summary>

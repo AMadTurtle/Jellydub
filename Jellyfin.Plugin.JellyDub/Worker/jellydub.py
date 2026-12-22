@@ -23,7 +23,7 @@ Progress is reported on stdout as lines the Jellyfin plugin parses:
 """
 from __future__ import annotations
 
-__version__ = "2.0"   # keep in step with AssemblyVersion in the .csproj
+__version__ = "2.1"   # keep in step with AssemblyVersion in the .csproj
 
 import argparse
 import json
@@ -35,7 +35,8 @@ import subprocess
 import sys
 import tempfile
 import wave
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
+from typing import List, Optional
 
 import numpy as np
 
@@ -46,7 +47,7 @@ FFMPEG = os.environ.get("JELLYDUB_FFMPEG") or "ffmpeg"
 FFPROBE = os.environ.get("JELLYDUB_FFPROBE") or "ffprobe"
 
 # Progress budget per stage (sums to 100)
-STAGE_WEIGHTS = {"extract": 3, "separate": 15, "subtitles": 2, "transcribe": 27, "rewrite": 10, "cast": 5, "tts": 40, "mix": 10}
+STAGE_WEIGHTS = {"extract": 3, "separate": 15, "subtitles": 2, "transcribe": 27, "rewrite": 10, "cast": 5, "direct": 6, "tts": 40, "mix": 10}
 
 DEFAULT_VOICE_PYTHON = "/opt/jellydub/venv-voice/bin/python"
 
@@ -181,13 +182,18 @@ class Segment:
     end: float
     text: str
     speaker: str = ""   # filled by casting; can be hand-edited in a --dump-segments file
+    style: str = ""     # how it's acted: normal, shout, whisper, question, ... (model's call; hand-editable)
+    stress: List[str] = field(default_factory=list)          # words to lean on
+    pause_after: Optional[List[int]] = None                  # word numbers (from 0) to pause after; None = decide automatically
 
 
 def load_segments(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return [Segment(float(d["start"]), float(d["end"]), str(d["text"]).strip(),
-                    str(d.get("speaker") or "")) for d in data]
+                    str(d.get("speaker") or ""), str(d.get("style") or ""),
+                    [str(w) for w in (d.get("stress") or [])],
+                    [int(b) for b in d["pause_after"]] if d.get("pause_after") is not None else None) for d in data]
 
 
 def clean_segments(segs):
@@ -202,7 +208,7 @@ def clean_segments(segs):
             continue
         if s.end <= s.start:
             continue
-        out.append(Segment(s.start, s.end, t, s.speaker))
+        out.append(Segment(s.start, s.end, t, s.speaker, s.style, list(s.stress), s.pause_after))
     out.sort(key=lambda s: s.start)
     return out
 
@@ -545,13 +551,15 @@ def _parse_llm_lines(reply: str):
     return out
 
 
-def adapt_script(segs, args, progress):
+def adapt_script(segs, args, progress, brief=None):
     """Rewrite each line for speech with a language model: natural English that keeps the meaning and fits the time."""
     llm = Llm(args)
     log(f"Adapting {len(segs)} lines with {llm.model} at {llm.url}")
     system = ADAPT_SYSTEM.format(honorifics=("Keep Japanese honorifics (-san, -kun, -sama) as written."
                                               if args.keep_honorifics else
                                               "Drop Japanese honorifics (-san, -kun, -chan, -sama) and use natural English address."))
+    if brief:
+        system += "\n\n" + brief_text(brief)
     budget = lambda s: max(12, int((s.end - s.start) * 17))
     batch, ctx = 20, 3
     changed = failed = 0
@@ -912,9 +920,364 @@ def apply_emotion(segs, voice_src, args):
         z = max(-2.0, min(2.5, (lv - med) / 6.0)) if ok else 0.0
         exag.append(round(max(0.25, min(1.0, base + spread * z)), 3))
         rel_db.append(float(lv - glob_med) if ok else 0.0)
-        if E > 0 and z >= 1.2 and s.text and s.text[-1] not in "!?":
+        if E > 0 and z >= 1.2 and s.text and s.text[-1] not in "!?" and s.style not in ("whisper", "sad", "tender", "question"):
             s.text = s.text.rstrip(".…") + "!"
     return exag, rel_db
+
+
+# --------------------------------------------------------------------------- understanding: story brief, direction
+
+def _json_from_reply(reply: str, opener: str):
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S).strip()
+    reply = re.sub(r"^```(?:json)?\s*|\s*```$", "", reply.strip())
+    closer = "]" if opener == "[" else "}"
+    m = re.search(re.escape(opener) + r".*" + re.escape(closer), reply, flags=re.S)
+    if not m:
+        raise ValueError("no JSON in the reply")
+    return json.loads(m.group(0))
+
+
+def sample_script(segs, max_words=2200):
+    """The script as plain text; if it is long, evenly spaced runs of lines so the whole episode is represented."""
+    lines = [s.text for s in segs]
+    if sum(len(t.split()) for t in lines) <= max_words:
+        return "\n".join(lines)
+    run, keep, words = 8, [], 0
+    starts = list(range(0, len(lines), run))
+    step = max(1, math.ceil(len(starts) * sum(len(t.split()) for t in lines) / max_words / len(starts)))
+    for k in range(0, len(starts), step):
+        chunk = lines[starts[k]:starts[k] + run]
+        keep.append(" / ".join(chunk))
+    return "\n".join(keep)
+
+
+BRIEF_SYSTEM = (
+    "You are preparing to adapt an anime episode's subtitles into an English dub. Read the script and reply with ONLY "
+    "a JSON object: {\"summary\": \"two or three sentences: the setting and what is happening\", "
+    "\"characters\": [{\"name\": \"...\", \"notes\": \"who they are, how they talk, who they address\"}], "
+    "\"terms\": [{\"term\": \"a name, technique or place exactly as written\", \"say\": \"how to pronounce it in plain English letters, "
+    "e.g. kah-meh-hah-meh-hah\"}]}. At most 8 characters and 15 terms. Only list terms an English speaker would "
+    "probably mispronounce. The script may be a sample of the episode."
+)
+
+
+def build_brief(segs, args):
+    """One call that gives the model the story so far: summary, characters, names and how to say them."""
+    llm = Llm(args)
+    log(f"Reading the script for context with {llm.model}")
+    try:
+        data = _json_from_reply(llm.chat(BRIEF_SYSTEM, "Script:\n" + sample_script(segs)), "{")
+    except RuntimeError:
+        raise
+    except Exception as e:
+        log(f"WARNING: couldn't read the model's summary of the episode ({e}); continuing without it")
+        return None
+    brief = {"summary": str(data.get("summary", ""))[:600], "characters": [], "terms": []}
+    for c in (data.get("characters") or [])[:8]:
+        if isinstance(c, dict) and c.get("name"):
+            brief["characters"].append((str(c["name"])[:40], str(c.get("notes", ""))[:160]))
+    for t in (data.get("terms") or [])[:15]:
+        if isinstance(t, dict) and t.get("term") and t.get("say"):
+            brief["terms"].append((str(t["term"])[:40], str(t["say"])[:60]))
+    log(f"  episode brief: {len(brief['characters'])} characters, {len(brief['terms'])} names/terms")
+    return brief
+
+
+def brief_text(brief):
+    if not brief:
+        return ""
+    out = ["Background for this episode:"]
+    if brief["summary"]:
+        out.append("Story: " + brief["summary"])
+    if brief["characters"]:
+        out.append("Characters: " + "; ".join(f"{n} ({d})" if d else n for n, d in brief["characters"]))
+    if brief["terms"]:
+        out.append("Names and terms (keep spelled as written): " + ", ".join(t for t, _ in brief["terms"]))
+    return "\n".join(out)
+
+
+STYLES = {  # style: (exaggeration change, extra gain in dB)
+    "normal": (0.0, 0.0), "shout": (0.25, 3.0), "angry": (0.20, 2.0), "urgent": (0.15, 1.0), "happy": (0.10, 0.0),
+    "sarcastic": (0.05, 0.0), "question": (0.0, 0.0), "sad": (-0.10, -2.0), "tender": (-0.10, -2.0),
+    "whisper": (-0.15, -5.0),
+}
+
+DIRECT_SYSTEM = (
+    "You are the director of an English anime dub. For each line, decide how the voice actor should deliver it so the "
+    "listener gets the meaning, not just the words.\n"
+    "For every line give:\n"
+    "- \"style\": one of normal, shout, whisper, question, sarcastic, sad, happy, angry, tender, urgent.\n"
+    "- \"stress\": one to three words the actor should lean on: the new, contrasting or emotionally loaded words, "
+    "not 'the', 'and' or plain names. Copy each word exactly as written in the line. Use [] for a plain line.\n"
+    "Think about who is speaking to whom and what just happened.\n"
+    "Reply with ONLY a JSON array like [{\"id\": 1, \"style\": \"normal\", \"stress\": [\"never\"]}, ...], one entry per line."
+)
+
+
+def _plain(w: str) -> str:
+    return re.sub(r"\W", "", w).lower()
+
+
+def direct_script(segs, args, progress, brief):
+    """Ask the language model how each line should be acted: style and the words to stress. Lines that already
+    have a style or stress words (hand-edited) are left alone."""
+    llm = Llm(args)
+    system = DIRECT_SYSTEM + ("\n\n" + brief_text(brief) if brief else "")
+    todo = [i for i, s in enumerate(segs) if not s.style and not s.stress]
+    if not todo:
+        log("Direction: every line already has a style; skipping")
+        return
+    log(f"Directing {len(todo)} lines with {llm.model}")
+    batch, bad, batches, set_ = 25, 0, 0, 0
+    for b0 in range(0, len(todo), batch):
+        ids = todo[b0:b0 + batch]
+        batches += 1
+        first = ids[0]
+        ctx = [f"{s.speaker or '?'}: {s.text}" for s in segs[max(0, first - 4):first]]
+        user = ("Just before: " + " / ".join(ctx) + "\n\n" if ctx else "")
+        user += "Lines:\n" + json.dumps([{"id": k + 1, "speaker": segs[i].speaker or "?", "text": segs[i].text}
+                                         for k, i in enumerate(ids)], ensure_ascii=False)
+        result = None
+        for attempt in (1, 2):
+            try:
+                result = {int(d["id"]): d for d in _json_from_reply(llm.chat(system, user), "[") if isinstance(d, dict)}
+                break
+            except RuntimeError:
+                raise
+            except Exception as e:
+                log(f"WARNING: the director's answer for lines {ids[0] + 1}-{ids[-1] + 1} wasn't usable (attempt {attempt}): {e}")
+        if not result:
+            bad += 1
+        else:
+            for k, i in enumerate(ids):
+                d = result.get(k + 1)
+                if not d:
+                    continue
+                style = str(d.get("style", "normal")).lower().strip()
+                segs[i].style = style if style in STYLES else "normal"
+                have = {_plain(w): w for w in segs[i].text.split()}
+                stress = []
+                for w in d.get("stress") or []:
+                    key = _plain(str(w))
+                    if key and key in have and key not in {_plain(x) for x in stress} and key not in STOPWORDS:
+                        stress.append(re.sub(r"^\W+|\W+$", "", have[key]))
+                segs[i].stress = stress[:3]
+                set_ += 1
+        progress.update(min(1.0, (b0 + len(ids)) / len(todo)))
+    if bad == batches:
+        raise RuntimeError("the language model never returned usable direction (check the model name and that it can follow JSON instructions)")
+    log(f"Direction: {set_} lines directed, {sum(1 for s in segs if s.stress)} with stressed words")
+
+
+# --------------------------------------------------------------------------- original delivery: stress and pauses
+
+STOPWORDS = set("a an the and or but if so of to in on at for with from by as is are was were be been am i you he she it we "
+                "they me him her us them my your his its our their this that these those do does did have has had not no "
+                "yes oh uh um well just".split())
+
+
+def f0_track(x, sr=SR, hop=0.04):
+    """Pitch (Hz) per 40 ms hop; 0 where unvoiced. FFT autocorrelation, fast enough for a whole episode."""
+    n = int(hop * sr)
+    k = len(x) // n
+    if k == 0:
+        return np.zeros(0)
+    fr = x[: k * n].reshape(k, n).astype(np.float64)
+    fr = fr - fr.mean(axis=1, keepdims=True)
+    rms = np.sqrt((fr ** 2).mean(axis=1))
+    spec = np.fft.rfft(fr, 2 * n, axis=1)
+    ac = np.fft.irfft(spec * np.conj(spec), axis=1)[:, :n]
+    lo, hi = int(sr / 450), min(int(sr / 70), n - 1)
+    win = ac[:, lo:hi]
+    lag = lo + win.argmax(axis=1)
+    ratio = win.max(axis=1) / np.maximum(ac[:, 0], 1e-9)
+    voiced = (rms > 0.01) & (ac[:, 0] > 0) & (ratio > 0.45)
+    return np.where(voiced, sr / np.maximum(lag, 1), 0.0)
+
+
+def analyze_delivery(clip, hop=0.04):
+    """Where in a line the actor leaned on something (louder and higher) and where they paused.
+    Positions run 0..1 across the spoken part of the clip."""
+    out = {"peaks": [], "pauses": []}
+    n = int(hop * SR)
+    k = len(clip) // n
+    if k < 10:
+        return out
+    fr = clip[: k * n].reshape(k, n)
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(axis=1)) + 1e-7)
+    top = db.max()
+    if top < -50:
+        return out
+    ref = float(np.median(db[db > top - 30]))
+    active = db > ref - 18
+    idx = np.flatnonzero(active)
+    if len(idx) < 8:
+        return out
+    first, last = int(idx[0]), int(idx[-1])
+    span = max(1, last - first)
+    f0 = f0_track(clip, hop=hop)[:k]
+    voiced = f0 > 0
+    st = np.zeros(k)
+    if voiced.sum() >= 5:
+        med = float(np.median(f0[voiced]))
+        st[voiced] = 12 * np.log2(f0[voiced] / med)
+    sm = np.convolve(db, np.ones(3) / 3, mode="same")
+    # about +4 dB or +2.5 semitones = one point each; jumps over 8 semitones are usually pitch-tracking slips
+    score = (sm - ref) / 4.0 + np.clip(st, 0, 8) / 2.5
+    peaks = []
+    for j in np.argsort(-score):
+        if score[j] < 1.5:
+            break
+        if first < j < last and all(abs(j - p) * hop >= 0.3 for p, _ in peaks):
+            peaks.append((int(j), float(score[j])))
+            if len(peaks) == 3:
+                break
+    out["peaks"] = [((j - first) / span, s) for j, s in sorted(peaks)]
+    run = 0
+    for j in range(first, last + 2):
+        if j <= last and not active[j]:
+            run += 1
+        else:
+            if run * hop >= 0.25:
+                out["pauses"].append(((j - run / 2 - first) / span, run * hop))
+            run = 0
+    return out
+
+
+def _word_weights(words):
+    return [max(1, len(re.sub(r"\W", "", w))) for w in words]
+
+
+def word_at(words, rel):
+    w = _word_weights(words)
+    target, acc = rel * sum(w), 0
+    for i, l in enumerate(w):
+        acc += l
+        if acc >= target:
+            return i
+    return len(words) - 1
+
+
+def boundary_at(words, rel):
+    """Index b such that a pause after word b best matches position rel."""
+    w = _word_weights(words)
+    total, acc, best, bd = sum(w), 0, 0, 9.0
+    for b in range(len(words) - 1):
+        acc += w[b]
+        if abs(acc / total - rel) < bd:
+            best, bd = b, abs(acc / total - rel)
+    return best
+
+
+def nearest_content(words, i):
+    for off in (0, 1, -1, 2, -2):
+        j = i + off
+        if 0 <= j < len(words) and _plain(words[j]) and _plain(words[j]) not in STOPWORDS:
+            return j
+    return None
+
+
+def plan_line(seg, d, args):
+    """Combine what the model said to stress (meaning) with where the actor leaned (delivery) and paused.
+    Returns {"stress": {word_index: strength}, "pauses": {word_index}} and records both on the segment."""
+    words = seg.text.split()
+    plan = {"stress": {}, "pauses": set()}
+    if not words:
+        return plan
+    audio = args.match_emphasis and d is not None
+    peak_words = [word_at(words, r) for r, _ in d["peaks"]] if audio else []
+    confirmed = lambda i: any(abs(i - p) <= 1 for p in peak_words)
+
+    idxs = []
+    for sw in seg.stress:
+        for i, w in enumerate(words):
+            if _plain(w) == _plain(sw) and i not in idxs:
+                idxs.append(i)
+                break
+    if idxs:
+        for i in idxs[:3]:
+            plan["stress"][i] = 2 if confirmed(i) else 1          # heard in the original too: lean harder
+    elif audio and d["peaks"]:
+        r, s = max(d["peaks"], key=lambda t: t[1])
+        i = nearest_content(words, word_at(words, r))
+        if i is not None and s >= 2.0:
+            plan["stress"][i] = 1
+
+    if seg.pause_after is not None:
+        plan["pauses"] = {b for b in seg.pause_after if 0 <= b < len(words) - 1}
+    elif audio:
+        for rel, _dur in sorted(d["pauses"], key=lambda t: -t[1])[:2]:
+            b = boundary_at(words, rel)
+            if not re.search(r"[,.;:!?…]$", words[b]):
+                plan["pauses"].add(b)
+    seg.stress = [re.sub(r"^\W+|\W+$", "", words[i]) for i in sorted(plan["stress"])]
+    seg.pause_after = sorted(plan["pauses"])
+    return plan
+
+
+# --------------------------------------------------------------------------- understanding: how to say things
+
+class Pronouncer:
+    """'term = how to say it' entries. A respelling replaces the word in the text; /ipa/ goes to engines that take
+    phoneme markup (Kokoro). Entries typed by the user win over the ones the model suggested."""
+
+    def __init__(self, text="", suggested=()):
+        self.map = {}
+        for term, say in suggested:
+            self.map[term.lower()] = (term, say.strip())
+        for line in (text or "").splitlines():
+            line = line.split("#", 1)[0].strip()
+            m = re.match(r"^(.+?)\s*(?:=|->)\s*(.+)$", line)
+            if m:
+                self.map[m.group(1).strip().lower()] = (m.group(1).strip(), m.group(2).strip())
+        self.rx = None
+        if self.map:
+            keys = sorted(self.map, key=len, reverse=True)
+            self.rx = re.compile(r"(?<!\w)(" + "|".join(re.escape(k) for k in keys) + r")(?!\w)", re.I)
+
+    def __len__(self):
+        return len(self.map)
+
+    def apply(self, text, markup_ok):
+        if not self.rx:
+            return text
+
+        def sub(m):
+            say = self.map[m.group(1).lower()][1]
+            if len(say) > 2 and say[0] == "/" and say[-1] == "/":
+                return f"[{m.group(1)}]({say})" if markup_ok else m.group(1)
+            return say
+        return self.rx.sub(sub, text)
+
+
+def render_spoken(seg, plan, mode, pron):
+    """The text handed to the voice engine. mode: 'markup' (Kokoro [word](+1)), 'caps' (stressed words in capitals)
+    or 'none' (punctuation only)."""
+    text = seg.text
+    if mode == "markup":
+        text = re.sub(r"[\[\]]", "", text)
+    if seg.style == "question" and not text.rstrip().endswith("?"):
+        text = re.sub(r"[.!…]+$", "", text.rstrip()) + "?"
+    words = text.split()
+    out = []
+    for i, w in enumerate(words):
+        lead = re.match(r"^\W*", w).group(0)
+        trail = re.search(r"\W*$", w).group(0) if len(lead) < len(w) else ""
+        core = w[len(lead):len(w) - len(trail)] if len(lead) < len(w) else ""
+        if i in plan["pauses"] and trail == "":
+            trail = ","
+        if i in plan["stress"] and core and mode != "none":
+            out.append(f"{lead}\u0001{plan['stress'][i]}\u0003{core}\u0002{trail}")
+        else:
+            out.append(lead + core + trail if core or lead else w)
+    text = pron.apply(" ".join(out), mode == "markup")
+
+    def fin(m):
+        n, inner = m.group(1), m.group(2)
+        if mode == "markup":
+            return inner if "](" in inner else f"[{inner}](+{n})"
+        return inner.upper()
+    return re.sub(r"\u0001(\d)\u0003(.*?)\u0002", fin, text)
 
 
 # --------------------------------------------------------------------------- TTS backends
@@ -925,11 +1288,16 @@ KOKORO_MALE = ["am_michael", "am_fenrir", "am_puck", "am_adam", "am_echo", "am_e
 
 class FakeTTS:
     """Test backend: a tone whose length tracks the text length (~15 chars/sec)."""
+    emphasis = "markup"
 
     def __init__(self, args, refs, vbox):
         self.freqs = {}
+        if os.environ.get("JELLYDUB_FAKE_PLAIN"):
+            self.emphasis = "none"
 
     def synth(self, text, out_path, seg, ctx):
+        with open(out_path + ".txt", "w", encoding="utf-8") as f:
+            f.write(text)
         f = self.freqs.setdefault(seg.speaker, 330 + 110 * len(self.freqs))
         dur = max(0.4, len(text) / 15.0)
         run([FFMPEG, "-v", "error", "-y", "-f", "lavfi",
@@ -957,6 +1325,7 @@ def pick_stock_voices(refs, lead):
 
 class KokoroTTS:
     """Stock voices. With casting, each character gets their own voice, picked by pitch."""
+    emphasis = "markup"          # [word](+1) stress marks
 
     def __init__(self, args, refs, vbox):
         from kokoro import KPipeline
@@ -964,19 +1333,31 @@ class KokoroTTS:
         self.default = args.voice or "af_heart"
         self.voices = pick_stock_voices(refs, self.default)
 
-    def synth(self, text, out_path, seg, ctx):
-        voice = self.voices.get(seg.speaker, self.default)
+    def _speak(self, text, voice):
         parts = []
         for _, _, audio in self.pipe(text, voice=voice, speed=1.0):
             if audio is None:
                 continue
             a = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
             parts.append(a.astype(np.float32))
+        return parts
+
+    def synth(self, text, out_path, seg, ctx):
+        voice = self.voices.get(seg.speaker, self.default)
+        try:
+            parts = self._speak(text, voice)
+        except Exception:
+            plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)      # markup it didn't like: say it plainly
+            if plain == text:
+                raise
+            parts = self._speak(plain, voice)
         samples = np.concatenate(parts) if parts else np.zeros(2400, np.float32)
         write_wav(out_path, samples, sr=24000)
 
 
 class PiperTTS:
+    emphasis = "none"
+
     def __init__(self, args, refs, vbox):
         if not args.voice:
             raise RuntimeError("--voice must point to a Piper .onnx voice model")
@@ -992,6 +1373,7 @@ class PiperTTS:
 
 class XttsTTS:
     """Coqui XTTS-v2. Timbre from the character's reference, emotion from the line itself."""
+    emphasis = "none"
 
     def __init__(self, args, refs, vbox):
         import torch
@@ -1000,6 +1382,7 @@ class XttsTTS:
         if dev == "auto":
             dev = "cuda" if torch.cuda.is_available() else "cpu"
         self.tts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(dev)
+        self.emphasis = "caps" if args.emphasis_caps else "none"
         self.fallback_speaker = args.voice or "Ana Florence"
         self.clone = not args.no_voice_clone
         self.refs = refs
@@ -1020,8 +1403,10 @@ class XttsTTS:
 
 class ChatterboxTTS:
     """Chatterbox (via the voice helper): clones each character, emotion per line."""
+    emphasis = "none"
 
     def __init__(self, args, refs, vbox):
+        self.emphasis = "caps" if args.emphasis_caps else "none"
         if vbox is None:
             raise RuntimeError("Chatterbox needs the voice environment (/opt/jellydub/venv-voice). "
                                "Re-run install-ubuntu.sh.")
@@ -1043,6 +1428,7 @@ class ChatterboxTTS:
 
 class SpeachesTTS:
     """Speech from a Speaches server (Kokoro voices by default), a different voice per character."""
+    emphasis = "none"       # its phonemizer doesn't read stress marks
 
     def __init__(self, args, refs, vbox):
         self.client = Speaches(args)
@@ -1071,7 +1457,7 @@ TTS_BACKENDS = {"chatterbox": ChatterboxTTS, "kokoro": KokoroTTS, "piper": Piper
 
 # --------------------------------------------------------------------------- dub assembly
 
-def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_clips):
+def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_clips, plans, pron):
     exag, rel_db = emotion
     track = np.zeros(int(math.ceil(total_sec * SR)) + SR, dtype=np.float32)
     clip_dir = os.path.join(work, "tts")
@@ -1082,9 +1468,12 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
 
     for i, seg in enumerate(segs):
         raw = os.path.join(clip_dir, f"{i:05}.wav")
-        ctx = {"exaggeration": exag[i], "line_clip": line_clips[i] if line_clips else None}
+        fx_exag, fx_gain = STYLES.get(seg.style, (0.0, 0.0))
+        ctx = {"exaggeration": round(max(0.2, min(1.0, exag[i] + fx_exag * args.expressiveness)), 3),
+               "line_clip": line_clips[i] if line_clips else None}
         try:
-            tts.synth(seg.text, raw, seg, ctx)
+            spoken = render_spoken(seg, plans[i], getattr(tts, "emphasis", "none"), pron)
+            tts.synth(spoken, raw, seg, ctx)
             audio = decode_mono(raw)
         except Exception as e:
             log(f"TTS failed for line {i} ({seg.text!r}): {e}")
@@ -1125,7 +1514,7 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
             cur = speech_level_db(audio)
             gain_db = target_rms_db - cur
             if args.expressiveness > 0:
-                gain_db += max(-9.0, min(6.0, 0.7 * rel_db[i]))
+                gain_db += max(-9.0, min(6.0, 0.7 * rel_db[i])) + fx_gain * args.expressiveness
             audio = audio * (10 ** (gain_db / 20))
             peak = float(np.max(np.abs(audio)))
             if peak > 0.98:
@@ -1220,6 +1609,13 @@ def main(argv=None):
     p.add_argument("--keep-honorifics", action="store_true", help="keep -san/-kun/-sama in the script")
     p.add_argument("--llm-rewrite", action="store_true",
                    help="have a language model rewrite the lines as natural, speakable dialogue")
+    p.add_argument("--llm-direct", action="store_true",
+                   help="have the language model direct each line: how to act it and which words to stress")
+    p.add_argument("--no-emphasis", dest="match_emphasis", action="store_false",
+                   help="don't copy the original actor's stress and pauses onto the English words")
+    p.add_argument("--emphasis-caps", action="store_true",
+                   help="write stressed words in capitals for Chatterbox/XTTS (experimental)")
+    p.add_argument("--pronounce", default="", help="file of 'term = how to say it' lines (also env JELLYDUB_PRONUNCIATIONS)")
     p.add_argument("--llm-url", default="", help="OpenAI-compatible server: Ollama (http://127.0.0.1:11434) "
                                                  "or Speaches (which forwards to Ollama)")
     p.add_argument("--llm-model", default="", help="model name on that server, e.g. qwen2.5:7b-instruct")
@@ -1264,8 +1660,8 @@ def main(argv=None):
 
     if args.subs:
         args.script_from = "subtitles"
-    if args.llm_rewrite and not (args.llm_url and args.llm_model):
-        p.error("--llm-rewrite needs --llm-url and --llm-model (JellyDub settings → Script)")
+    if (args.llm_rewrite or args.llm_direct) and not (args.llm_url and args.llm_model):
+        p.error("--llm-rewrite/--llm-direct need --llm-url and --llm-model (JellyDub settings → Script)")
 
     stages = {"extract", "cast", "tts", "mix"}
     if not args.segments_json:
@@ -1274,6 +1670,8 @@ def main(argv=None):
             stages.add("transcribe")          # in case no subtitles turn up; unused stages are skipped in the weights
     if args.llm_rewrite and not args.segments_json:
         stages.add("rewrite")
+    if args.llm_direct:
+        stages.add("direct")
     if args.separate == "demucs":
         stages.add("separate")
     progress = Progress(stages)
@@ -1331,9 +1729,12 @@ def main(argv=None):
             else:
                 segs = transcribe(asr_wav, args, progress, duration)
         segs = clean_segments(segs)
+        brief = None
+        if (args.llm_rewrite or args.llm_direct) and segs:
+            brief = build_brief(segs, args)
         if args.llm_rewrite and not args.segments_json and segs:
             progress.stage("rewrite")
-            segs = adapt_script(segs, args, progress)
+            segs = adapt_script(segs, args, progress, brief)
         if args.srt:
             os.makedirs(os.path.dirname(os.path.abspath(args.srt)), exist_ok=True)
             write_srt(args.srt, segs)
@@ -1362,15 +1763,33 @@ def main(argv=None):
             log("Speaker detection skipped: voice environment not installed")
         else:
             refs = cast_speakers(segs, voice_src, clips, durs, work, args, progress, vbox)
+        if args.llm_direct:
+            progress.stage("direct")
+            direct_script(segs, args, progress, brief)
+
+        # 4. emotion, emphasis + speech ------------------------------------------
+        emotion = apply_emotion(segs, voice_src, args)
+        total_s = len(voice_src) / SR
+        plans = []
+        for s in segs:
+            d = None
+            if args.match_emphasis:
+                clip = voice_src[int(max(0, s.start) * SR):int(min(total_s, s.end) * SR)]
+                d = analyze_delivery(clip)
+            plans.append(plan_line(s, d, args))
+        pron_text = os.environ.get("JELLYDUB_PRONUNCIATIONS", "")
+        if args.pronounce and os.path.isfile(args.pronounce):
+            with open(args.pronounce, encoding="utf-8") as f:
+                pron_text += "\n" + f.read()
+        pron = Pronouncer(pron_text, brief["terms"] if brief else ())
+        if len(pron):
+            log(f"Pronunciation notes: {len(pron)}")
         if args.dump_segments:
             with open(args.dump_segments, "w", encoding="utf-8") as f:
                 json.dump([asdict(s) for s in segs], f, ensure_ascii=False, indent=1)
-
-        # 4. emotion + speech ---------------------------------------------------
-        emotion = apply_emotion(segs, voice_src, args)
         progress.stage("tts")
         tts = TTS_BACKENDS[args.tts](args, refs, vbox)
-        dub = build_dub_track(segs, tts, duration, work, args, progress, emotion, clips)
+        dub = build_dub_track(segs, tts, duration, work, args, progress, emotion, clips, plans, pron)
         dub_wav = os.path.join(work, "dub.wav")
         write_wav(dub_wav, dub)
 

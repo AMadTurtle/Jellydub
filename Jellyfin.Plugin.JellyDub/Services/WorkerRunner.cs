@@ -95,7 +95,16 @@ public class WorkerRunner
         };
         if (llmUrl.Length > 0)
         {
-            a.Add("--llm-rewrite");
+            if (c.RewriteLines)
+            {
+                a.Add("--llm-rewrite");
+            }
+
+            if (c.EmphasizeWords)
+            {
+                a.Add("--llm-direct");
+            }
+
             a.Add("--llm-url"); a.Add(llmUrl);
             a.Add("--llm-model"); a.Add(c.LlmModel.Trim());
             var llmKey = c.LlmBackend == "speaches" ? c.SpeachesApiKey : c.LlmApiKey;
@@ -103,6 +112,21 @@ public class WorkerRunner
             {
                 psi.Environment["JELLYDUB_LLM_API_KEY"] = llmKey.Trim();
             }
+        }
+
+        if (!c.MatchEmphasis)
+        {
+            a.Add("--no-emphasis");
+        }
+
+        if (c.EmphasisCaps)
+        {
+            a.Add("--emphasis-caps");
+        }
+
+        if (!string.IsNullOrWhiteSpace(c.Pronunciations))
+        {
+            psi.Environment["JELLYDUB_PRONUNCIATIONS"] = c.Pronunciations;
         }
 
         if (!string.IsNullOrWhiteSpace(c.Voice))

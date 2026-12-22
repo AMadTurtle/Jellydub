@@ -21,7 +21,7 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
   `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, the installer's `meta.json`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.0.0.0`).
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.1.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
 - **Secrets never go in URLs or argv:** keys travel in request bodies (browser to plugin) and environment variables (plugin to worker). Endpoints that fetch an admin-typed URL must refuse link-local/metadata addresses and not follow redirects.
@@ -55,6 +55,13 @@ The sandbox usually has **no dotnet** and no network to NuGet, so C# cannot be c
   then `adapt_script` (batches of 20, JSON array replies, strips `<think>` and code fences, per-line fallback, shorten pass for
   lines over ~17 chars/s, raises if the server is unreachable). `--segments-json` input is never rewritten. LLM key via env
   `JELLYDUB_LLM_API_KEY`. Speaches only *forwards* `/v1/chat/completions` to `CHAT_COMPLETION_BASE_URL` (Ollama); it has no LLM of its own.
+- **Delivery pipeline (2.1):** `build_brief` (one call; summary, characters, names with pronunciations) feeds `adapt_script` and
+  `direct_script` (style + stress words per line, after casting; skips lines that already have style/stress). `analyze_delivery` measures
+  loudness/pitch peaks and pauses per original line; `plan_line` merges model stress with audio peaks (word picked by relative character
+  position, so approximate); `render_spoken` writes the engine text: `markup` = Kokoro `[word](+n)` (**unverified against real Kokoro**;
+  KokoroTTS retries plain on error), `caps`, or `none`. `Pronouncer` applies `term = say` (user lines beat the model's). Engines expose an
+  `emphasis` attribute. Segment JSON fields `style`, `stress`, `pause_after` (None = auto) are hand-editable. Ollama needs `OLLAMA_CONTEXT_LENGTH`
+  (default 4096 silently truncates prompts).
 - Test the script stages with a fake OpenAI-style HTTP server and a video with a text subtitle track (`ffmpeg -c:s ass`).
 
 ## Environment facts (owner's server)
