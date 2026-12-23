@@ -219,7 +219,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.2.0.0 && git push origin v2.2.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.2.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.2.0.0 && git push origin v2.2.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.2.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
