@@ -1556,10 +1556,13 @@ def final_mix(background, dub_wav, out_path, args, separated):
     # TTS is bone-dry studio audio; a touch of low-cut and short room reflections helps it sit
     # in the scene instead of sounding pasted on top.
     blend = f"highpass=f=80,aecho=1.0:1.0:17|29:{0.18 * room:.3f}|{0.10 * room:.3f}," if room > 0.01 else ""
+    # Older ffmpeg drops up to a second at the end when sidechaincompress runs out of input,
+    # so give it silence to chew on and cut the result to the right length.
+    pad = "apad=pad_dur=3,"
     if separated and duck > 0.01:
         # Clean soundtrack, but the listener wants it to dip while someone talks.
-        fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,asplit=2[d][sc];"
-              f"[0:a]aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
+        fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,{pad}asplit=2[d][sc];"
+              f"[0:a]{pad}aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
               f"[bg0][sc]sidechaincompress=threshold=0.03:ratio={1 + 7 * duck:.2f}:attack=40:release=500:"
               f"makeup=1[bg];"
               f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
@@ -1569,8 +1572,8 @@ def final_mix(background, dub_wav, out_path, args, separated):
               f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
     else:
         # No separation: the original voices are still there, so duck them whenever the dub speaks.
-        fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,asplit=2[d][sc];"
-              f"[0:a]aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
+        fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,{pad}asplit=2[d][sc];"
+              f"[0:a]{pad}aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
               f"[bg0][sc]sidechaincompress=threshold=0.015:ratio={12 + 8 * duck:.2f}:attack=15:release=350:"
               f"makeup=1[bg];"
               f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
@@ -1580,7 +1583,7 @@ def final_mix(background, dub_wav, out_path, args, separated):
         else ["-c:a", "aac", "-b:a", args.bitrate]
     tmp_out = out_path + ".partial" + ext
     run([FFMPEG, "-v", "error", "-y", "-i", background, "-i", dub_wav,
-         "-filter_complex", fc, "-map", "[out]", *codec,
+         "-filter_complex", fc, "-map", "[out]", "-t", f"{media_duration(background):.3f}", *codec,
          "-metadata:s:a:0", "language=eng",
          "-metadata:s:a:0", f"title={args.track_title}",
          tmp_out])

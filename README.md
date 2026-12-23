@@ -297,6 +297,7 @@ Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in th
   - 20 sliders and five presets, on the settings page and in the terminal, with *Hear it* to try them on a real scene before saving.
   - **Changed:** `--with-speaches` now only moves transcription to Speaches. It used to switch the voice engine too, which silently turned off voice
     cloning even with `--apply-recommended`. Pick Speaches as the voice engine if you want its voices.
+  - Fixed: with older ffmpeg versions and the Japanese voices left in, the last second of the dub could be cut off.
   - Tests for the worker, settings page, setup screen and installer, run on GitHub with every change.
 - **2.1**: emphasis and understanding. A story brief for the language model, per-line direction (style and stressed words), the original
   actor's stress and pauses copied onto the English words, a pronunciation dictionary, and Kokoro stress marks. Ollama now gets an 8192-token context.

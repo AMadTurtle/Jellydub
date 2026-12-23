@@ -139,12 +139,16 @@ class WorkerTest(unittest.TestCase):
                                    bitrate="160k", track_title="t"))
             J.final_mix(p[0], p[1], p[2], a, separated=True)
             x = J.decode_mono(p[2])
+            self.assertAlmostEqual(len(x) / J.SR, 8, delta=0.05)
             return self.level(x, 100, 1, 3.5), self.level(x, 100, 6, 7.5)
         speech0, after0 = mix(0)
         speech1, after1 = mix(0.8)
         self.assertAlmostEqual(speech0, after0, delta=0.7)
         self.assertLess(speech1, speech0 - 5)
         self.assertAlmostEqual(after1, after0, delta=0.7)
+
+    def test_nothing_is_cut_off_the_end(self):
+        self.assertAlmostEqual(len(self.base) / J.SR, 60, delta=0.1)
 
     def test_room_tone_off_changes_nothing_but_the_echo(self):
         self.assertAlmostEqual(self.level(self.render("--room", "0"), 100, 0.2, 0.8), self.level(self.base, 100, 0.2, 0.8), delta=0.5)
