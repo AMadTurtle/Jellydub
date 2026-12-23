@@ -82,8 +82,9 @@ class FakeJellyfin(BaseHTTPRequestHandler):
             self.answer([])
         elif u.path == "/JellyDub/Search":
             q = parse_qs(u.query)["term"][0]
-            self.answer([{"Id": "s1", "Label": q + " (series)", "Kind": "Series", "Seconds": 0},
-                         {"Id": "e1", "Label": "Test Show S01E01 - <b>Pilot</b>", "Kind": "Episode", "Seconds": 1420}])
+            self.answer([{"Id": "s1", "Label": q + " <i>show</i>", "Kind": "Series", "Seconds": 0}])
+        elif u.path == "/JellyDub/Items/s1/Episodes":
+            self.answer([{"Id": "e1", "Label": "Test Show S01E01 - <b>Pilot</b>", "Kind": "Episode", "Seconds": 1420}])
         elif u.path == "/JellyDub/Preview":
             c.polls += 1
             self.answer([{"State": "Queued", "WaitingFor": "Other Show"}, {"State": "Running", "Stage": "tts", "Progress": 42},
@@ -186,8 +187,9 @@ class SettingsPage(unittest.TestCase):
         self.assertTrue(page.is_disabled(".jdHear"))
         page.fill(".jdTrySearch", "test")
         page.wait_for_selector(".jdHit")
-        self.assertEqual(page.locator(".jdHit").all_inner_texts(), ["Test Show S01E01 - <b>Pilot</b>"])   # episodes only, escaped
+        self.assertEqual(page.locator(".jdHit").all_inner_texts(), ["test <i>show</i> ›"])                 # names are never treated as HTML
         page.click(".jdHit")
+        page.click(".jdHit:has-text('S01E01 - <b>Pilot</b>')")
         page.click("[data-preset=action]")
         page.click(".jdHear")
         page.wait_for_function("document.querySelector('.jdTryStatus').textContent.includes('Other Show')")

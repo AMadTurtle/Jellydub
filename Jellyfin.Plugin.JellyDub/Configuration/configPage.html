@@ -31,6 +31,7 @@
         #JellyDubConfigPage button:focus-visible, #JellyDubConfigPage input:focus-visible, #JellyDubConfigPage summary:focus-visible { outline: 2px solid #00a4dc; outline-offset: 2px; }
         #JellyDubConfigPage .jdTry { border: 1px solid rgba(128,128,128,.35); border-radius: .4em; padding: 1em; margin: 1em 0 1.4em; }
         #JellyDubConfigPage .jdTry audio { width: 100%; margin: .3em 0 .6em; display: block; }
+        #JellyDubConfigPage .jdTryHits { max-height: 22em; overflow-y: auto; }
         #JellyDubConfigPage .jdHit { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
             background: none; border: 0; border-bottom: 1px solid rgba(128,128,128,.25); padding: .7em .3em; }
         #JellyDubConfigPage .jdErr { color: #e57373; }
@@ -55,7 +56,7 @@
                 <div class="jdTry">
                     <div style="font-weight:600;margin-bottom:.5em">Hear it on a real scene</div>
                     <div class="jdTryPicked fieldDescription">No episode picked yet.</div>
-                    <input type="search" class="emby-input jdTrySearch" autocomplete="off" aria-label="Find an episode or movie to try" placeholder="Find an episode or movie" style="width:100%;margin:.5em 0" />
+                    <input type="search" class="emby-input jdTrySearch" autocomplete="off" aria-label="Find a show or movie to try" placeholder="Find a show or movie" style="width:100%;margin:.5em 0" />
                     <div class="jdTryHits"></div>
                     <div class="jdTryWhere" hidden>
                         <div class="jdTop"><label>Start at</label><span class="jdStartText"></span></div>
@@ -506,6 +507,23 @@
                 start.addEventListener('input', times);
                 len.addEventListener('input', times);
 
+                function list(items) {
+                    const hits = $('.jdTryHits');
+                    hits.textContent = '';
+                    items.forEach(function (i) {
+                        const show = i.Kind === 'Series' || i.Kind === 'Season';
+                        const b = el('button', { type: 'button', className: 'jdHit', textContent: i.Label + (show ? ' ›' : '') });
+                        b.addEventListener('click', show ? () => open(i) : () => pick(i));
+                        hits.append(b);
+                    });
+                    if (!items.length) hits.append(el('div', { className: 'fieldDescription', textContent: 'Nothing found.' }));
+                }
+
+                function open(show) {
+                    withJellyDub().then(JD => JD.api('GET', 'JellyDub/Items/' + show.Id + '/Episodes')).then(list)
+                        .catch(e => say(e.message, true));
+                }
+
                 let searchTimer = null;
                 let searchSeq = 0;
                 // Enter in these boxes would otherwise save the whole form.
@@ -516,19 +534,10 @@
                     clearTimeout(searchTimer);
                     const term = this.value.trim();
                     const mine = ++searchSeq;
-                    const hits = $('.jdTryHits');
-                    if (term.length < 2) { hits.textContent = ''; return; }
+                    if (term.length < 2) { $('.jdTryHits').textContent = ''; return; }
                     searchTimer = setTimeout(function () {
-                        withJellyDub().then(JD => JD.api('GET', 'JellyDub/Search', { term: term, limit: 50 })).then(function (items) {
-                            if (mine !== searchSeq) return;
-                            hits.textContent = '';
-                            const files = (items || []).filter(i => i.Kind === 'Episode' || i.Kind === 'Movie').slice(0, 8);
-                            files.forEach(function (i) {
-                                const b = el('button', { type: 'button', className: 'jdHit', textContent: i.Label });
-                                b.addEventListener('click', () => pick(i));
-                                hits.append(b);
-                            });
-                            if (!files.length) hits.append(el('div', { className: 'fieldDescription', textContent: 'No episode or movie with that name. Search by the episode\'s own title.' }));
+                        withJellyDub().then(JD => JD.api('GET', 'JellyDub/Search', { term: term, limit: 12 })).then(function (items) {
+                            if (mine === searchSeq) list(items || []);
                         }).catch(function (e) { if (mine === searchSeq) say('Search failed: ' + e.message, true); });
                     }, 300);
                 });

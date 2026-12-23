@@ -62,8 +62,14 @@ class RealJellyfin(unittest.TestCase):
         cls.defaults = dict(cfg)
         cfg.update(PythonPath="/fake/python", DubOnItemAdded=False)
         call("POST", f"/Plugins/{PLUGIN_ID}/Configuration", cfg, cls.token)
-        found = until("the episode to be scanned", lambda: [i for i in cls.api("GET", "Search?term=Test+Show&limit=50") if i["Kind"] == "Episode"])
-        cls.episode = found[0]
+        def scanned():
+            shows = [i for i in cls.api("GET", "Search?term=test+sh") if i["Kind"] == "Series"]
+            episodes = shows and cls.api("GET", f"Items/{shows[0]['Id']}/Episodes")
+            if not episodes:
+                call("POST", "/Library/Refresh", token=cls.token)
+                time.sleep(8)
+            return episodes
+        cls.episode = until("the episode to be scanned", scanned)[0]
 
     @classmethod
     def api(cls, method, path, body=None, **kw):
@@ -121,7 +127,8 @@ class RealJellyfin(unittest.TestCase):
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 412)
             p.locator("[data-preset=action]").click()
             p.locator(".jdTrySearch").fill("Test Show")
-            p.locator(".jdHit").first.click()
+            p.locator(".jdHit", has_text="›").first.click()
+            p.locator(".jdHit", has_text="S01E01").click()
             p.locator(".jdHear").click()
             p.locator(".jdTakes audio").wait_for(timeout=60000)
             if os.environ.get("SHOT"):

@@ -104,6 +104,26 @@ public class JellyDubController : ControllerBase
             .Select(Describe));
     }
 
+    /// <summary>The episodes of a series or season, for picking a scene to try. (Search matches an item's own title,
+    /// so a show's name doesn't find its episodes.)</summary>
+    [HttpGet("Items/{itemId}/Episodes")]
+    public ActionResult Episodes([FromRoute] Guid itemId)
+    {
+        var item = _libraryManager.GetItemById(itemId);
+        return item is null
+            ? NotFound()
+            : Ok(_libraryManager.GetItemList(new InternalItemsQuery
+                {
+                    ParentId = item.Id,
+                    Recursive = true,
+                    IsVirtualItem = false,
+                    IncludeItemTypes = new[] { BaseItemKind.Episode }
+                })
+                .Where(DubEligibility.IsDubbable)
+                .OrderBy(i => i.ParentIndexNumber).ThenBy(i => i.IndexNumber)
+                .Select(Describe));
+    }
+
     /// <summary>What the item-page Dub button needs to know about one item.</summary>
     [HttpGet("Items/{itemId}/Info")]
     public ActionResult Info([FromRoute] Guid itemId)
