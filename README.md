@@ -1,5 +1,8 @@
 # JellyDub: AI English dubs for anime in Jellyfin
-Disclaimer: This is for legally acquired media(as a lot of older titles do not have dubs). Use at your own risk. 
+
+> **Disclaimer:** JellyDub is for legally acquired media only (a lot of older titles never got a dub), for your own private viewing. You are
+> responsible for how you use it, and you use it at your own risk. It comes with no warranty. Please read the [full disclaimer](DISCLAIMER.md).
+
 JellyDub adds an **English (AI Dub)** audio track to anime episodes and movies. You pick it in
 the audio menu like any other dub. Your video files are never modified: the dub is saved as a
 sidecar file next to each episode.
@@ -49,7 +52,7 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 - **Models are downloaded at install time.** About 3 GB for Whisper large-v3, ~350 MB for Kokoro and ~3 GB for Chatterbox.
 - **Voice matching is good, not perfect.** Characters with very similar voices can be merged, and one
   character who shouts in one scene and whispers in another can be split in two. See *Voices* below.
-- Use it on media you own, for personal viewing.
+- Use it on media you own, for personal viewing. See the [disclaimer](DISCLAIMER.md).
 
 ## Install
 
@@ -219,7 +222,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.2.0.0 && git push origin v2.2.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.2.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.3.0.0 && git push origin v2.3.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.3.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -291,6 +294,7 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.3**: a [disclaimer](DISCLAIMER.md), also shown on the setup screen, during installs and on the settings page.
 - **2.2**: rebuilt installer and sliders.
   - One-line install with a setup screen, a single *Quality* slider, and rough disk and time figures. Re-runs keep your settings and only do what's missing;
     interrupted installs carry on. New `jellydub` command.
@@ -349,6 +353,7 @@ Jellyfin.Plugin.JellyDub/
   Worker/jellydub.py              the dubbing pipeline (embedded in the DLL)
   Worker/voicebox.py              Chatterbox + speaker embeddings, runs in venv-voice
 tests/                            python3 -m unittest discover -s tests
-AGENTS.md, CLAUDE.md          guide for AI agents working on the code
+DISCLAIMER.md                     whose responsibility is what
+AGENTS.md, CLAUDE.md              guide for AI agents working on the code
 Dockerfile, worker-requirements.txt, build.yaml
 ```

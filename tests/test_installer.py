@@ -126,7 +126,9 @@ class Installer(unittest.TestCase):
         return re.findall(r"✓ \[\d+/\d+\] (.+?) \(", text)
 
     def test_first_run_then_again_then_changes(self):
-        everything = self.steps(self.install("-y"))
+        text = self.install("-y")
+        self.assertIn("media you legally own", text)
+        everything = self.steps(text)
         self.assertEqual(everything, ["System packages", "Speech recognition and mixing", "Voice cloning and speaker detection",
                                       "Downloading the models", "Building the plugin", "Saving your settings", "Trying it out", "Restarting Jellyfin"])
         c = S.read_config(CONF)

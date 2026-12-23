@@ -36,6 +36,8 @@ ENGINES = {
     "piper": ("Piper", "Very light, one voice for everyone."),
 }
 WHISPER = {"small": "Fast, rougher translation", "medium": "Good balance", "large-v3": "Best translation, slowest"}
+DISCLAIMER = "For media you legally own, for private viewing. How you use it is your responsibility, and it comes with no warranty."
+DISCLAIMER_URL = "github.com/AMadTurtle/Jellydub/blob/main/DISCLAIMER.md"
 LLMS = {"": "Off", "qwen2.5:3b-instruct": "Small (3B)", "qwen2.5:7b-instruct": "Medium (7B)", "qwen2.5:14b-instruct": "Large (14B)"}
 
 # One slider that sets everything below it.
@@ -470,6 +472,8 @@ class Screen:
         if page == "Review":
             p = plan(c, self.hw)
             r = [Row("note", w, warn=True) for w in p["warnings"]]
+            r.append(Row("note", DISCLAIMER))
+            r.append(Row("note", DISCLAIMER_URL))
             r.append(Row("button", "Install", press=self.finish if p["disk_ok"] else None,
                          help="Starts now. The first run can take a while; keep this terminal open." if p["disk_ok"]
                          else "Free up disk space or lower the quality first."))

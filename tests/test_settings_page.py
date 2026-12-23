@@ -213,6 +213,7 @@ class SettingsPage(unittest.TestCase):
     def test_fits_a_phone(self):
         page = self.open(TtsEngine="chatterbox")
         page.eval_on_selector_all("details", "d => d.forEach(e => e.open = true)")
+        self.assertTrue(page.is_visible(".jdDisclaimer a"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, "phone.png"), full_page=True)

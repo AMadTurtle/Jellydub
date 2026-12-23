@@ -181,7 +181,9 @@ class SetupScreen(unittest.TestCase):
         self.assertRegex(self.see(), r"Preset +Custom")
         self.assertRegex(self.see(), r"Dub voices +3 dB")
         self.keys("Tab")
-        self.assertIn("[ Install ]", self.wait("What will be there"))
+        review = self.wait("What will be there")
+        self.assertIn("[ Install ]", review)
+        self.assertLess(review.index("media you legally own"), review.index("[ Install ]"))
         self.assertIn("stops anything", self.keys(*["Down"] * 12))                           # the rest can be scrolled to
         self.keys(*["Up"] * 12)
         self.keys("Enter")

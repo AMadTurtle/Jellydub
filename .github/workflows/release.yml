@@ -1,4 +1,4 @@
-# Push a tag like v2.2.0.0, or publish a release with that tag on GitHub (matching AssemblyVersion in the .csproj) to publish a release:
+# Push a tag like v2.3.0.0, or publish a release with that tag on GitHub (matching AssemblyVersion in the .csproj) to publish a release:
 # builds the plugin, attaches JellyDub_<version>.zip, and adds the version to manifest.json.
 name: Release
 on:

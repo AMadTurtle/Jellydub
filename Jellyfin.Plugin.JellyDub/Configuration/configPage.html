@@ -6,7 +6,7 @@
 </head>
 <body>
 <div id="JellyDubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage"
-     data-require="emby-input,emby-button,emby-select,emby-checkbox,emby-textarea">
+     data-require="emby-input,emby-button,emby-linkbutton,emby-select,emby-checkbox,emby-textarea">
     <style>
         #JellyDubConfigPage [hidden] { display: none !important; }   /* Jellyfin's button styles would show them */
         #JellyDubConfigPage details.jdSec { border-top: 1px solid rgba(128,128,128,.3); padding: .2em 0; }
@@ -284,6 +284,9 @@
                     <span>Save</span>
                 </button>
             </form>
+            <div class="fieldDescription jdDisclaimer" style="margin:1.5em 0">JellyDub is for media you legally own, for private viewing. How you use it, and the
+                dubs and cloned voices it makes, is your responsibility. It comes with no warranty.
+                <a is="emby-linkbutton" class="button-link" href="https://github.com/AMadTurtle/Jellydub/blob/main/DISCLAIMER.md" target="_blank" rel="noopener noreferrer">Read the full disclaimer</a></div>
         </div>
     </div>
 

@@ -546,6 +546,8 @@ if [[ $SKIP_PLUGIN -eq 0 && $NO_RESTART -eq 0 ]]; then want "Restarting Jellyfin
 STEPS=${#TODO[@]}
 echo; echo "${BOLD}JellyDub $VERSION${RESET} for Jellyfin $JF: $STEPS steps, about $DOWNLOAD_GB GB more disk."
 echo "${DIM}Details go to $LOG${RESET}"
+echo "For media you legally own, for private viewing. How you use it is your responsibility, and it comes with no warranty."
+echo "${DIM}https://github.com/AMadTurtle/Jellydub/blob/main/DISCLAIMER.md${RESET}"
 for t in "${TODO[@]}"; do step "${t%%|*}" "${t##*|}"; done
 rm -rf /opt/jellydub/.uv-cache          # several GB of downloaded packages, no longer needed
 
