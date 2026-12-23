@@ -8,6 +8,7 @@
 <div id="JellyDubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage"
      data-require="emby-input,emby-button,emby-select,emby-checkbox,emby-textarea">
     <style>
+        #JellyDubConfigPage [hidden] { display: none !important; }   /* Jellyfin's button styles would show them */
         #JellyDubConfigPage details.jdSec { border-top: 1px solid rgba(128,128,128,.3); padding: .2em 0; }
         #JellyDubConfigPage details.jdSec > summary { cursor: pointer; padding: .8em 0; font-size: 1.17em; font-weight: 500; }
         #JellyDubConfigPage details.jdSec > .jdBody { padding: 0 0 1em; }

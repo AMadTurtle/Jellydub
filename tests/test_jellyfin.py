@@ -144,6 +144,7 @@ class RealJellyfin(unittest.TestCase):
                 p.locator(".jdPresets").scroll_into_view_if_needed()
                 page.screenshot(path=os.environ["SHOT"], type="jpeg", quality=60)
             page.wait_for_function("document.querySelector('#JellyDubConfigPage:not(.hide) .jdTakes audio').readyState > 0")
+            self.assertFalse(p.locator(".jdHearStop").is_visible())
             p.locator("button[type=submit]").click()
             until("the settings to be saved", lambda: call("GET", f"/Plugins/{PLUGIN_ID}/Configuration", token=self.token)["Expressiveness"] == 0.85, 20)
             self.assertEqual(call("GET", f"/Plugins/{PLUGIN_ID}/Configuration", token=self.token)["PythonPath"], "/fake/python")

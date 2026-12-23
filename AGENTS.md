@@ -37,8 +37,9 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
   Chrome, and the setup screen in tmux. Tests skip themselves when a tool is missing, so read the output.
 - `sudo JELLYDUB_SANDBOX=1 python3 -m unittest discover -s tests -p test_installer.py`: rehearses the installer with stand-ins for downloads. **It wipes
   `/opt/jellydub` and `/var/lib/jellyfin`: throwaway machines only.**
-- No dotnet locally? Push a branch: the *Build* workflow compiles the plugin and runs all of the above.
-- Still needs a real server: actual Whisper, Kokoro, Chatterbox, Speaches and Ollama output, and Jellyfin itself.
+- No dotnet locally? Push a branch: the *Build* workflow compiles the plugin, runs all of the above, and loads it into a real Jellyfin 12.4
+  (`tests/test_jellyfin.py`: API, permissions, previews, a dub, the settings page) with `tests/fake_worker.sh` as the voice engine.
+- Still needs a real server: actual Whisper, Kokoro, Chatterbox, Speaches and Ollama, a GPU, and how it sounds.
 
 ## Gotchas learned the hard way
 - **Installer:** all variables are set before the steps, because each step runs in a background subshell and can't pass any back. `[[ x ]] && y` inside

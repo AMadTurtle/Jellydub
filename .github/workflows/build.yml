@@ -30,8 +30,7 @@ jobs:
           "$RUNNER_TEMP/t/bin/python" tests/test_jellyfin.py --make-media /tmp/jf/media
           mkdir -p /tmp/jf/config/plugins/JellyDub && cp Jellyfin.Plugin.JellyDub/bin/Release/net10.0/Jellyfin.Plugin.JellyDub.dll /tmp/jf/config/plugins/JellyDub/
           docker run -d --name jf -p 8096:8096 -v /tmp/jf/config:/config -v /tmp/jf/media:/media -v /tmp/jf/fake:/fake jellyfin/jellyfin:12.4
-          SHOT=/tmp/shot.jpg JELLYFIN_URL=http://localhost:8096 "$RUNNER_TEMP/t/bin/python" -m unittest tests/test_jellyfin.py -v || { docker logs jf 2>&1 | tail -20; echo SHOTBEGIN; base64 -w 1000 /tmp/shot.jpg; echo SHOTEND; exit 1; }
+          JELLYFIN_URL=http://localhost:8096 "$RUNNER_TEMP/t/bin/python" -m unittest tests/test_jellyfin.py -v || { docker logs jf 2>&1 | tail -100; exit 1; }
           docker logs jf 2>&1 | grep -i "jellydub" | head -40
-          echo SHOTBEGIN; base64 -w 1000 /tmp/shot.jpg; echo SHOTEND
       - name: Rehearse the installer
         run: sudo env JELLYDUB_SANDBOX=1 "$RUNNER_TEMP/t/bin/python" -m unittest discover -s tests -p test_installer.py -v
