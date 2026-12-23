@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04          # what the installer is for, sudo-rs included
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -18,19 +18,21 @@ jobs:
         run: dotnet build Jellyfin.Plugin.JellyDub -c Release --nologo
       - name: Check the shell scripts
         run: shellcheck --severity=warning install-ubuntu.sh install.sh jellydub make-manifest.sh
-      - name: Tools for the tests
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg tmux
-          python3 -m venv "$RUNNER_TEMP/t" && "$RUNNER_TEMP/t/bin/pip" install -q numpy playwright
+      - name: ffmpeg and tmux for the tests
+        timeout-minutes: 5
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg tmux
+      - name: Python for the tests
+        timeout-minutes: 5
+        run: sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install numpy playwright
       - name: Worker, settings page, setup screen
-        run: '"$RUNNER_TEMP/t/bin/python" -m unittest discover -s tests -v'
+        run: /opt/t/bin/python -m unittest discover -s tests -v
       - name: Load it into a real Jellyfin
         run: |
           mkdir -p /tmp/jf/{config,media,fake} && cp tests/fake_worker.sh /tmp/jf/fake/python && chmod +x /tmp/jf/fake/python
-          "$RUNNER_TEMP/t/bin/python" tests/test_jellyfin.py --make-media /tmp/jf/media
+          /opt/t/bin/python tests/test_jellyfin.py --make-media /tmp/jf/media
           mkdir -p /tmp/jf/config/plugins/JellyDub && cp Jellyfin.Plugin.JellyDub/bin/Release/net10.0/Jellyfin.Plugin.JellyDub.dll /tmp/jf/config/plugins/JellyDub/
           docker run -d --name jf -p 8096:8096 -v /tmp/jf/config:/config -v /tmp/jf/media:/media -v /tmp/jf/fake:/fake jellyfin/jellyfin:12.4
-          JELLYFIN_URL=http://localhost:8096 "$RUNNER_TEMP/t/bin/python" -m unittest tests/test_jellyfin.py -v || { docker logs jf 2>&1 | tail -100; exit 1; }
+          JELLYFIN_URL=http://localhost:8096 /opt/t/bin/python -m unittest tests/test_jellyfin.py -v || { docker logs jf 2>&1 | tail -100; exit 1; }
           docker logs jf 2>&1 | grep -i "jellydub" | head -40
       - name: Rehearse the installer
-        run: sudo env JELLYDUB_SANDBOX=1 "$RUNNER_TEMP/t/bin/python" -m unittest discover -s tests -p test_installer.py -v
+        run: sudo env JELLYDUB_SANDBOX=1 /opt/t/bin/python -m unittest discover -s tests -p test_installer.py -v

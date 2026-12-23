@@ -29,13 +29,14 @@ export UV_PYTHON_INSTALL_DIR="$ROOT/python"      # must be readable by the jelly
 export UV_CACHE_DIR="$ROOT/.uv-cache" UV_LINK_MODE=copy
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DEBIAN_FRONTEND=noninteractive
 export HF_HUB_DOWNLOAD_TIMEOUT=60 HF_HUB_ETAG_TIMEOUT=30    # give up on a dead connection instead of hanging
-export LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+export LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+export GIT_TERMINAL_PROMPT=0 MSBUILDTERMINALLOGGER=off      # nobody can answer a question asked in the middle of a step
 
-# ----------------------------------------------------------------- showing progress
+# ----------------------------------------------------------------- showing what happens
 if [[ -t 1 ]]; then
-  BOLD=$'\e[1m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'; RED=$'\e[31m'; DIM=$'\e[2m'; RESET=$'\e[0m'
+  BOLD=$'\e[1m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'; RED=$'\e[31m'; CYAN=$'\e[36m'; DIM=$'\e[2m'; RESET=$'\e[0m'
 else
-  BOLD=; GREEN=; YELLOW=; RED=; DIM=; RESET=
+  BOLD=; GREEN=; YELLOW=; RED=; CYAN=; DIM=; RESET=
 fi
 ok()   { echo "${GREEN}  ✓${RESET} $*"; }
 warn() { echo "${YELLOW}  ! $*${RESET}"; }
@@ -43,46 +44,47 @@ die()  { echo "${RED}  ✗ $*${RESET}" >&2; exit 1; }
 trap 'die "Stopped unexpectedly at line $LINENO: $BASH_COMMAND"' ERR
 
 TMP="$(mktemp -d)"; CHILD=""
-cleanup() { [[ -n "$CHILD" ]] && kill -- "-$CHILD" 2>/dev/null; rm -rf "${TMP:?}"; return 0; }
-trap cleanup EXIT
-trap 'echo; echo "Stopped. Run it again to carry on where it left off."; exit 130' INT TERM
+stop_child() { if [[ -n "$CHILD" ]]; then kill "$CHILD" 2>/dev/null || true; wait "$CHILD" 2>/dev/null || true; CHILD=""; fi; }
+trap 'stop_child; rm -rf "${TMP:?}"' EXIT
+trap 'stop_child; echo; echo "Stopped. Run it again to carry on where it left off."; exit 130' INT TERM HUP
 
-# Inside a step: say what's happening right now (shown next to the step) and fail with a reason.
-detail() { echo "== $*"; printf '%s' "$*" > "$TMP/detail"; }
-fail()   { printf '%s' "$*" > "$TMP/why"; exit 1; }
-note()   { printf '%s\n' "$*" >> "$TMP/notes"; }          # a warning to show when the step is done
+# Used inside the steps.
+detail() { echo "${CYAN}  → $*${RESET}"; }                # what's happening now
+fail()   { printf '%s' "$*" > "$TMP/why"; exit 1; }      # stop, with a reason
 
-# step "Label" function: run it in the background, all output to the log, with a live timer.
+# Steps run as their own script under setup/show.py, which shows their output live and logs it. They get a copy of
+# this script's variables and functions, and can't pass any back.
+write_steps() {
+  local v
+  {
+    echo 'set -Eeuo pipefail'
+    for v in $(compgen -v); do
+      case "$v" in
+        BASH*|EPOCH*|COMP_*|DIRSTACK|EUID|FUNCNAME|GROUPS|HISTCMD|IFS|LINENO|OPTARG|OPTERR|OPTIND|PIPESTATUS|PPID|PS4|RANDOM|SECONDS|SHELLOPTS|SRANDOM|UID|_|v) ;;
+        *) declare -p "$v" ;;
+      esac
+    done
+    declare -f
+    echo "trap 'echo \"This failed: \$BASH_COMMAND\"; exit 1' ERR"
+    echo '"$1"'
+  } > "$TMP/steps.sh"
+}
+
 STEP=0; STEPS=0
-step() {
-  local label=$1 fn=$2 started=$SECONDS status=0 took width line
-  STEP=$((STEP + 1)); rm -f "$TMP/detail" "$TMP/why" "$TMP/notes"
+step() {   # step "Label" function
+  local label=$1 fn=$2 started=$SECONDS status=0 took
+  STEP=$((STEP + 1)); rm -f "$TMP/why"
+  echo; echo "${BOLD}[$STEP/$STEPS] $label${RESET}"
   printf '\n######## %s\n' "$label" >> "$LOG"
-  [[ -t 1 ]] || echo "  [$STEP/$STEPS] $label"
-  set -m                                                 # own process group, so Ctrl-C can stop all of it
-  ( set +m; trap - INT TERM EXIT; trap 'echo "failed at line $LINENO: $BASH_COMMAND"; exit 1' ERR; "$fn" ) </dev/null >> "$LOG" 2>&1 &
+  python3 "$SCRIPT_DIR/setup/show.py" "$LOG" bash "$TMP/steps.sh" "$fn" &
   CHILD=$!
-  set +m
-  while kill -0 "$CHILD" 2>/dev/null; do
-    if [[ -t 1 ]]; then
-      took=$((SECONDS - started)); width=$(($(tput cols 2>/dev/null || echo 80) - 2))
-      line="  [$STEP/$STEPS] $label $((took / 60)):$(printf %02d $((took % 60)))  $(cat "$TMP/detail" 2>/dev/null || true)"
-      printf '\r\e[K%s' "${line:0:width}"
-    fi
-    sleep 0.5
-  done
   wait "$CHILD" || status=$?
   CHILD=""; took=$((SECONDS - started))
-  [[ -t 1 ]] && printf '\r\e[K'
   if [[ $status -ne 0 ]]; then
-    echo "${RED}  ✗ [$STEP/$STEPS] $label${RESET}" >&2
-    echo "${DIM}--- the end of the log ($LOG) ---" >&2
-    tail -n 25 "$LOG" | cut -c1-300 >&2
-    echo "---${RESET}" >&2
-    die "$(cat "$TMP/why" 2>/dev/null || echo "\"$label\" failed. The log above says why.") Run the same command again to carry on from here."
+    echo >&2
+    die "$(cat "$TMP/why" 2>/dev/null || echo "\"$label\" failed; the lines above say why.") The full log is $LOG. Run the same command again to carry on from here."
   fi
-  ok "[$STEP/$STEPS] $label ${DIM}($((took / 60)):$(printf %02d $((took % 60))))${RESET}"
-  if [[ -f "$TMP/notes" ]]; then while IFS= read -r line; do warn "$line"; done < "$TMP/notes"; fi
+  ok "$label ${DIM}(took $((took / 60)):$(printf %02d $((took % 60))))${RESET}"
 }
 
 # A part is done when its stamp holds the version we'd install now.
@@ -95,6 +97,10 @@ for a in "$@"; do
   case "$a" in -h|--help|--list-sliders) command -v python3 >/dev/null || die "This needs python3."; exec python3 "$SETUP" choose - - - "$a" ;; esac
 done
 [[ $EUID -eq 0 ]] || die "Run it with sudo: sudo $0 $*"
+VERSION="$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' "$PROJECT_DIR/Jellyfin.Plugin.JellyDub.csproj")"
+echo "${BOLD}JellyDub $VERSION installer${RESET}"
+echo "Checking this server:"
+ok "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")"
 id jellyfin &>/dev/null || die "There is no 'jellyfin' user here. Install Jellyfin from its official Ubuntu repository first (this doesn't work with Docker)."
 command -v python3 >/dev/null || { apt-get update -qq; apt-get install -y -qq python3 >/dev/null; }
 
@@ -123,6 +129,8 @@ elif (( JF_MAJOR == 10 && JF_MINOR <= 10 )); then JF_TFM=net8.0
 elif (( JF_MAJOR == 10 ));                   then JF_TFM=net9.0
 elif (( JF_MAJOR >= 12 ));                   then JF_TFM=net10.0
 else die "Unrecognised Jellyfin version $JF."; fi
+ok "Jellyfin $JF, data in $DATA"
+ok "ffmpeg: $FFMPEG"
 
 # A GPU without a working driver
 if ! nvidia-smi -L &>/dev/null && lspci 2>/dev/null | grep -i 'vga.*nvidia\|3d.*nvidia' >/dev/null; then
@@ -133,20 +141,24 @@ if ! nvidia-smi -L &>/dev/null && lspci 2>/dev/null | grep -i 'vga.*nvidia\|3d.*
     read -r -p "  Install the recommended driver now? Needs a reboot. [y/N] " reply; [[ "$reply" =~ ^[Yy] ]] && yes=1
   fi
   if [[ $yes -eq 1 ]]; then
-    apt-get update -qq; apt-get install -y -qq ubuntu-drivers-common >/dev/null; ubuntu-drivers install
+    apt-get update -q; apt-get install -y -q ubuntu-drivers-common; ubuntu-drivers install
     echo; echo "Driver installed. Reboot, then run this again."; exit 0
   fi
   warn "Carrying on without the GPU."
+elif nvidia-smi -L &>/dev/null; then
+  ok "GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+else
+  ok "No NVIDIA GPU, so everything will run on the CPU"
 fi
 
 # ----------------------------------------------------------------- choices
 status=0
+[[ ! -t 0 || ! -t 1 ]] || echo "Opening the setup screen..."
 python3 "$SETUP" choose "$TMP/answers.json" "$DATA" "$CONF" "$@" || status=$?
 [[ $status -eq 0 ]] || exit "$([[ $status -eq 3 ]] && echo 0 || echo "$status")"
 VARS="$(python3 "$SETUP" shell "$TMP/answers.json")"; eval "$VARS"
-VERSION="$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' "$PROJECT_DIR/Jellyfin.Plugin.JellyDub.csproj")"
 [[ $SOUND_ONLY -eq 1 || $DISK_OK -eq 1 ]] || die "Not enough free disk for this (it needs about $DOWNLOAD_GB GB). Free some space or pick a lower --quality."
-DEVICE=$([[ $USE_GPU -eq 1 ]] && echo cuda || echo cpu)
+DEVICE=$([[ $USE_GPU -eq 1 ]] && echo cuda || echo cpu); DEVICE_NAME=$([[ $USE_GPU -eq 1 ]] && echo GPU || echo CPU)
 SPEACHES_DIR="$ROOT/speaches"; SPEACHES_URL="http://127.0.0.1:$SPEACHES_PORT"
 SPEACHES_REF=993994f7984bf3fe9655b267448328cf66fccb42      # the version this plugin was tested with
 SPEACHES_STT="Systran/faster-whisper-$WHISPER_MODEL"; SPEACHES_TTS=speaches-ai/Kokoro-82M-v1.0-ONNX
@@ -166,14 +178,16 @@ apply_settings() {
 wait_for() { local _; for _ in $(seq 1 "$2"); do curl -fsS --max-time 2 "$1" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
 
 restart_jellyfin() {
-  detail "waiting for it to come back"
+  detail "restarting the jellyfin service"
   systemctl restart jellyfin
+  detail "waiting for it to answer"
   wait_for http://localhost:8096/System/Info/Public 60 && return 0
   systemctl is-active --quiet jellyfin || fail "Jellyfin didn't start again. See: journalctl -u jellyfin -n 50"
-  note "Jellyfin is running but didn't answer on port 8096 (fine if you use another port)."
+  warn "Jellyfin is running but didn't answer on port 8096 (fine if you use another port)."
 }
 
 if [[ $SOUND_ONLY -eq 1 ]]; then
+  write_steps
   STEPS=$((2 - NO_RESTART))
   step "Saving the sound settings" apply_settings
   [[ $NO_RESTART -eq 1 ]] || step "Restarting Jellyfin" restart_jellyfin
@@ -187,21 +201,22 @@ have_packages() {
   for p in $PACKAGES; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == "install ok installed" ]] || return 1; done
 }
 install_packages() {
-  detail "$PACKAGES"
-  apt-get update -qq
+  detail "refreshing Ubuntu's package lists"
+  apt-get update -q
+  detail "installing $PACKAGES"
   # shellcheck disable=SC2086
-  apt-get install -y -qq --no-install-recommends $PACKAGES || fail "Ubuntu's package manager couldn't install: $PACKAGES."
+  apt-get install -y -q --no-install-recommends $PACKAGES || fail "Ubuntu's package manager couldn't install: $PACKAGES."
 }
 
 py312() { [[ -x "$1/bin/python" ]] && "$1/bin/python" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; }
 make_venv() {  # make_venv DIR: a Python 3.12 environment, kept if it's already right
   if [[ ! -x "$UV" ]]; then
     detail "getting uv"
-    python3 -m venv "$ROOT/uv-venv"; "$ROOT/uv-venv/bin/pip" install -q --upgrade uv
+    python3 -m venv "$ROOT/uv-venv"; "$ROOT/uv-venv/bin/pip" install --upgrade uv
   fi
   if ! py312 "$1"; then
     detail "Python 3.12"
-    rm -rf "${1:?}"; "$UV" python install 3.12; "$UV" venv -q --python 3.12 "$1"
+    rm -rf "${1:?}"; "$UV" python install 3.12; "$UV" venv --python 3.12 "$1"
   fi
 }
 pipm() { "$UV" pip install --python "$PY" "$@"; }
@@ -209,13 +224,13 @@ pipm() { "$UV" pip install --python "$PY" "$@"; }
 MAIN_KEY="1 $DEVICE demucs=$WITH_DEMUCS piper=$WITH_PIPER xtts=$WITH_XTTS"
 install_main() {
   make_venv "$VENV"
-  detail "PyTorch (the big one)"
-  pipm -q torch torchaudio --index-url "https://download.pytorch.org/whl/$([[ $USE_GPU -eq 1 ]] && echo cu128 || echo cpu)" \
+  detail "PyTorch (the big one, a few GB with a GPU)"
+  pipm torch torchaudio --index-url "https://download.pytorch.org/whl/$([[ $USE_GPU -eq 1 ]] && echo cu128 || echo cpu)" \
     || fail "PyTorch wouldn't install."
   detail "Whisper and Kokoro"
-  pipm -q "faster-whisper>=1.1" numpy soundfile "kokoro>=0.9" pip
+  pipm "faster-whisper>=1.1" numpy soundfile "kokoro>=0.9" pip
   # CUDA 12 cuBLAS + cuDNN 9 for ctranslate2 (faster-whisper's engine)
-  [[ $USE_GPU -eq 0 ]] || pipm -q nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+  [[ $USE_GPU -eq 0 ]] || pipm nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
   if ! "$PY" -c 'import en_core_web_sm' 2>/dev/null; then
     # Kokoro needs it, and the jellyfin user can't write here later.
     detail "English language data"
@@ -229,10 +244,10 @@ install_main() {
   if [[ $WITH_DEMUCS -eq 1 ]]; then
     detail "Demucs"
     # 4.1 dropped the old torchaudio<2.1 pin that would wreck this environment's PyTorch.
-    pipm -q "demucs>=4.1" || pipm -q "demucs @ git+https://github.com/adefossez/demucs.git@v4.1.0"
+    pipm "demucs>=4.1" || pipm "demucs @ git+https://github.com/adefossez/demucs.git@v4.1.0"
   fi
-  if [[ $WITH_PIPER -eq 1 ]]; then detail "Piper"; pipm -q piper-tts; fi
-  if [[ $WITH_XTTS -eq 1 ]]; then detail "XTTS-v2"; pipm -q coqui-tts; fi
+  if [[ $WITH_PIPER -eq 1 ]]; then detail "Piper"; pipm piper-tts; fi
+  if [[ $WITH_XTTS -eq 1 ]]; then detail "XTTS-v2"; pipm coqui-tts; fi
   chmod -R a+rX "$ROOT/python" "$VENV"
   stamp main "$MAIN_KEY"
 }
@@ -249,12 +264,12 @@ install_voice() {
   fi
   detail "Chatterbox and PyTorch $torch"
   printf 'torch==%s\ntorchaudio==%s\n' "$torch" "$torch" > "$ROOT/voice-overrides.txt"
-  "$UV" pip install -q --python "$VPY" --override "$ROOT/voice-overrides.txt" \
+  "$UV" pip install --python "$VPY" --override "$ROOT/voice-overrides.txt" \
     --extra-index-url "https://download.pytorch.org/whl/$index" --index-strategy unsafe-best-match \
     chatterbox-tts "setuptools<81" || fail "Chatterbox wouldn't install."
   # Its watermarker silently disables itself without pkg_resources, and every line then fails.
   "$VPY" -c 'import perth, sys; sys.exit(0 if perth.PerthImplicitWatermarker else 1)' \
-    || note "Chatterbox's watermarker doesn't load; JellyDub will run without it."
+    || warn "Chatterbox's watermarker doesn't load; JellyDub will run without it."
   chmod -R a+rX "$ROOT/python" "$ROOT/venv-voice"
   stamp voice "$VOICE_KEY"
 }
@@ -300,9 +315,10 @@ PYEOF
     mkdir -p "$ROOT/voices"
     local f
     for f in en_US-lessac-medium.onnx en_US-lessac-medium.onnx.json; do
-      [[ -s "$ROOT/voices/$f" ]] || curl -fsSL -o "$ROOT/voices/$f" "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/$f"
+      [[ -s "$ROOT/voices/$f" ]] || curl -fL --progress-bar -o "$ROOT/voices/$f" "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/$f"
     done
   fi
+  detail "handing the models to the jellyfin user"
   chown -R "jellyfin:$JF_GROUP" "$MODELS"
   stamp models "$MODELS_KEY"
 }
@@ -311,7 +327,7 @@ OLLAMA_KEY="1 $LLM_MODEL"
 install_ollama() {
   if ! command -v ollama >/dev/null 2>&1; then
     detail "Ollama itself"
-    apt-get install -y -qq --no-install-recommends zstd        # its installer unpacks a .zst archive
+    apt-get install -y -q --no-install-recommends zstd        # its installer unpacks a .zst archive
     curl -fsSL --max-time 120 https://ollama.com/install.sh -o "$TMP/ollama.sh" || fail "Couldn't download Ollama's installer from ollama.com."
     limit 3600 sh "$TMP/ollama.sh" || fail "Ollama's own installer failed."
   fi
@@ -324,7 +340,7 @@ install_ollama() {
   systemctl enable -q ollama || true
   systemctl restart ollama
   wait_for "$OLLAMA_URL/api/version" 30 || { journalctl -u ollama -n 20 --no-pager || true; fail "Ollama didn't start."; }
-  detail "$LLM_MODEL"
+  detail "downloading $LLM_MODEL"
   limit 7200 ollama pull "$LLM_MODEL" || fail "Couldn't download the language model $LLM_MODEL."
   stamp ollama "$OLLAMA_KEY"
 }
@@ -336,14 +352,16 @@ install_speaches() {
   if ss -ltn "sport = :$SPEACHES_PORT" 2>/dev/null | grep LISTEN >/dev/null; then
     fail "Port $SPEACHES_PORT is used by another program. Pick another with --speaches-port."
   fi
-  [[ -d "$SPEACHES_DIR/.git" ]] || git clone -q https://github.com/speaches-ai/speaches.git "$SPEACHES_DIR"
+  detail "getting its source"
+  [[ -d "$SPEACHES_DIR/.git" ]] || git clone --progress https://github.com/speaches-ai/speaches.git "$SPEACHES_DIR"
   git -C "$SPEACHES_DIR" fetch -q origin "$SPEACHES_REF" || git -C "$SPEACHES_DIR" fetch -q origin
   git -C "$SPEACHES_DIR" checkout -q --force "$SPEACHES_REF"
   detail "its Python packages"
   [[ -x "$UV" ]] || make_venv "$VENV"
-  ( cd "$SPEACHES_DIR" && UV_PROJECT_ENVIRONMENT="$SPEACHES_DIR/.venv" limit 3600 "$UV" sync -q --frozen --no-dev --python 3.12 ) \
+  ( cd "$SPEACHES_DIR" && UV_PROJECT_ENVIRONMENT="$SPEACHES_DIR/.venv" limit 3600 "$UV" sync --frozen --no-dev --python 3.12 ) \
     || fail "Speaches' Python packages wouldn't install."
   # ctranslate2 4.5 asks for an executable stack, which current kernels/glibc refuse to load.
+  detail "making its libraries load on this kernel"
   python3 "$SCRIPT_DIR/fix-execstack.py" "$SPEACHES_DIR/.venv/lib"
   chmod -R a+rX "$ROOT/python" "$SPEACHES_DIR"
   # ctranslate2 and onnxruntime find CUDA through the pip-installed NVIDIA libraries.
@@ -382,7 +400,7 @@ UNIT
   fi
   local m code
   for m in "$SPEACHES_STT" "$SPEACHES_TTS"; do
-    detail "$m"
+    detail "$m (a few minutes; Speaches downloads it without showing progress)"
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3600 -X POST "$SPEACHES_URL/v1/models/$m" || true)"
     [[ "$code" == 200 || "$code" == 201 ]] || fail "Speaches couldn't download $m (HTTP $code)."
   done
@@ -411,6 +429,7 @@ install_plugin() {
   for old in "${PLUGINS:?}"/JellyDub_*/; do
     if [[ -f "${old}Jellyfin.Plugin.JellyDub.dll" ]]; then rm -rf "${old:?}"; fi
   done
+  detail "installing it to $PLUGIN_DIR"
   mkdir -p "$PLUGIN_DIR"
   cp "$build/out/Jellyfin.Plugin.JellyDub.dll" "$PLUGIN_DIR/"
   cat > "$PLUGIN_DIR/meta.json" <<META
@@ -435,6 +454,7 @@ META
 }
 
 finish_setup() {
+  detail "telling Jellyfin where the models are"
   # Tell Jellyfin, and so the worker it starts, where the models are.
   mkdir -p /etc/systemd/system/jellyfin.service.d
   {
@@ -444,6 +464,7 @@ finish_setup() {
     if [[ $WITH_XTTS -eq 1 ]]; then printf 'Environment="COQUI_TOS_AGREED=1"\n'; fi
   } > /etc/systemd/system/jellyfin.service.d/jellydub.conf
   systemctl daemon-reload
+  detail "adding the jellydub command"
   # Keep the source, so "jellydub setup" works after the download is deleted.
   if [[ "$SCRIPT_DIR" != "$ROOT/src" ]]; then
     rm -rf /opt/jellydub/src.new /opt/jellydub/src.old
@@ -454,12 +475,13 @@ finish_setup() {
     rm -rf /opt/jellydub/src.old
   fi
   install -m 755 "$ROOT/src/jellydub" /usr/local/bin/jellydub
-  if [[ $SKIP_PLUGIN -eq 0 ]]; then apply_settings; fi
+  if [[ $SKIP_PLUGIN -eq 0 ]]; then detail "saving the plugin's settings"; apply_settings; fi
   cp "$TMP/answers.json" "$ROOT/setup.json"
 }
 
 as_jf() {   # the way Jellyfin will run it, with no network for model downloads
-  sudo -u jellyfin env HOME="$DATA" HF_HOME="$HF_HOME" TORCH_HOME="$TORCH_HOME" TTS_HOME="$TTS_HOME" \
+  # setpriv, not sudo: it leaves the terminal alone.
+  setpriv --reuid=jellyfin --regid="$JF_GROUP" --init-groups env HOME="$DATA" HF_HOME="$HF_HOME" TORCH_HOME="$TORCH_HOME" TTS_HOME="$TTS_HOME" \
     JELLYDUB_FFMPEG="$FFMPEG" JELLYDUB_FFPROBE="$FFPROBE" HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 COQUI_TOS_AGREED=1 "$@"
 }
 TEST_KEY="$MAIN_KEY / $VOICE_KEY / $MODELS_KEY / $ENGINE / $WITH_SPEACHES $SPEACHES_KEY / $WITH_OLLAMA $OLLAMA_KEY / $SOURCE_HASH"
@@ -471,14 +493,17 @@ try_it() {
     -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a aac -metadata:s:a:0 language=jpn "$t/Test.mkv"
   echo '[{"start":1.0,"end":3.5,"text":"Hello! JellyDub is installed and working."},{"start":4.5,"end":7.0,"text":"Enjoy your dubbed anime."}]' > "$t/lines.json"
   chown -R "jellyfin:$JF_GROUP" "$t"
-  dub() {  # dub NAME INPUT ENGINE args...
+  dub() {  # dub NAME INPUT ENGINE args...: a tiny dub, showing its stages; everything it said if it fails
     local name=$1 input=$2 engine=$3; shift 3
-    as_jf timeout -k 15 1800 "$PY" "$t/jellydub.py" --input "$t/$input" --output "$t/$name.mka" --segments-json "$t/lines.json" \
-      --tts "$engine" --device "$DEVICE" --work-dir "$t" "$@" && [[ -s "$t/$name.mka" ]]
+    if as_jf timeout -k 15 1800 "$PY" "$t/jellydub.py" --input "$t/$input" --output "$t/$name.mka" --segments-json "$t/lines.json" \
+         --tts "$engine" --device "$DEVICE" --work-dir "$t" "$@" 2>&1 | tee "$t/$name.log" | sed -un 's/^JELLYDUB_STAGE /    /p' \
+       && [[ -s "$t/$name.mka" ]]; then return 0; fi
+    grep -v '^JELLYDUB_' "$t/$name.log" | tail -n 40
+    return 1
   }
 
-  detail "Whisper"
-  as_jf "$PY" - "$t" "$WHISPER_MODEL" "$DEVICE" <<'PYEOF' || fail "Whisper doesn't run on this server's $DEVICE."
+  detail "Whisper $WHISPER_MODEL on the $DEVICE_NAME"
+  as_jf "$PY" - "$t" "$WHISPER_MODEL" "$DEVICE" <<'PYEOF' || fail "Whisper doesn't run on this server's $DEVICE_NAME."
 import sys
 folder, model, device = sys.argv[1:4]
 sys.path.insert(0, folder)
@@ -490,31 +515,31 @@ m = WhisperModel(model, device=device, compute_type="float16" if device == "cuda
 segs, _ = m.transcribe(jellydub.read_wav_mono(folder + "/noise.wav"), task="translate", language="ja")
 list(segs)
 PYEOF
-  detail "Kokoro and mixing"
+  detail "a short test dub with Kokoro"
   dub kokoro Test.mkv kokoro --voice af_heart --no-cast || fail "The Kokoro test dub failed."
   cp "$t/kokoro.mka" "$ROOT/sample.mka"
   if [[ $WITH_CHATTERBOX -eq 1 ]]; then
-    detail "Chatterbox and speaker detection"
+    detail "a short test dub with Chatterbox, cloning a voice"
     "$FFMPEG" -nostdin -v error -y -i "$t/kokoro.mka" -map 0:a:0 -c copy -metadata:s:a:0 language=jpn "$t/Clone.mka"
     chown "jellyfin:$JF_GROUP" "$t/Clone.mka"
     dub chatterbox Clone.mka chatterbox --voice-python "$VPY" || fail "The Chatterbox test dub failed."
     [[ $ENGINE != chatterbox ]] || cp "$t/chatterbox.mka" "$ROOT/sample.mka"
   fi
   if [[ $ENGINE == xtts || $ENGINE == piper ]]; then
-    detail "$ENGINE"
+    detail "a short test dub with $ENGINE"
     dub "$ENGINE" Test.mkv "$ENGINE" --voice "$([[ $ENGINE == piper ]] && echo "$ROOT/voices/en_US-lessac-medium.onnx" || echo "Ana Florence")" --no-cast \
       || fail "The $ENGINE test dub failed."
     cp "$t/$ENGINE.mka" "$ROOT/sample.mka"
   fi
   if [[ $WITH_SPEACHES -eq 1 ]]; then
-    detail "Speaches"
+    detail "Speaches: transcribing, then a short test dub"
     curl -fsS -o /dev/null --max-time 600 -F model="$SPEACHES_STT" -F response_format=verbose_json -F file=@"$t/noise.wav" \
       "$SPEACHES_URL/v1/audio/translations" || fail "Speaches couldn't transcribe."
     dub speaches Test.mkv speaches --voice af_heart --speaches-url "$SPEACHES_URL" --speaches-tts-model "$SPEACHES_TTS" --no-cast \
       || fail "The Speaches test dub failed."
   fi
   if [[ $WITH_OLLAMA -eq 1 ]]; then
-    detail "$LLM_MODEL"
+    detail "asking $LLM_MODEL to rewrite a line"
     python3 - "$OLLAMA_URL" "$LLM_MODEL" <<'PYEOF' || fail "The language model $LLM_MODEL didn't answer."
 import json, sys, urllib.request
 body = {"model": sys.argv[2], "stream": False, "messages": [{"role": "user", "content": "Rewrite as natural spoken English, one short line: I shall be going to the station now, Tanaka."}]}
@@ -530,24 +555,38 @@ PYEOF
 # ----------------------------------------------------------------- run what's needed
 mkdir -p "$ROOT" "$STAMPS"
 if [[ $REPAIR -eq 1 ]]; then rm -f /opt/jellydub/.installed/*; fi      # forget what's done
-TODO=()
-want() { TODO+=("$1|$2"); }
-if ! have_packages; then want "System packages" install_packages; fi
-if [[ ! -x "$PY" ]] || ! stamped main "$MAIN_KEY"; then want "Speech recognition and mixing" install_main; fi
-if [[ $WITH_VOICE_ENV -eq 1 ]] && { [[ ! -x "$VPY" ]] || ! stamped voice "$VOICE_KEY"; }; then want "Voice cloning and speaker detection" install_voice; fi
-if [[ ! -d "$MODELS" ]] || ! stamped models "$MODELS_KEY"; then want "Downloading the models" get_models; fi
-if [[ $WITH_OLLAMA -eq 1 ]] && { ! command -v ollama >/dev/null || ! stamped ollama "$OLLAMA_KEY"; }; then want "Language model" install_ollama; fi
-if [[ $WITH_SPEACHES -eq 1 ]] && ! stamped speaches "$SPEACHES_KEY"; then want "Speaches server" install_speaches; fi
-if [[ $SKIP_PLUGIN -eq 0 ]] && { [[ ! -f "$PLUGIN_DIR/Jellyfin.Plugin.JellyDub.dll" ]] || ! stamped plugin "$PLUGIN_KEY"; }; then want "Building the plugin" install_plugin; fi
-want "Saving your settings" finish_setup
-if [[ $SKIP_TESTS -eq 0 ]] && ! stamped tests "$TEST_KEY"; then want "Trying it out" try_it; fi
-if [[ $SKIP_PLUGIN -eq 0 && $NO_RESTART -eq 0 ]]; then want "Restarting Jellyfin" restart_jellyfin; fi
+TODO=(); HERE=()
+part() {   # part NEEDED? "Label" function
+  if [[ $1 -eq 1 ]]; then TODO+=("$2|$3"); else HERE+=("$2"); fi
+}
+no() { if "$@"; then echo 0; else echo 1; fi; }          # 1 when the check says it's not there
+part "$(no have_packages)" "System packages" install_packages
+part "$(no eval '[[ -x "$PY" ]] && stamped main "$MAIN_KEY"')" "Speech recognition and mixing" install_main
+if [[ $WITH_VOICE_ENV -eq 1 ]]; then part "$(no eval '[[ -x "$VPY" ]] && stamped voice "$VOICE_KEY"')" "Voice cloning and speaker detection" install_voice; fi
+part "$(no eval '[[ -d "$MODELS" ]] && stamped models "$MODELS_KEY"')" "Downloading the models" get_models
+if [[ $WITH_OLLAMA -eq 1 ]]; then part "$(no eval 'command -v ollama >/dev/null && stamped ollama "$OLLAMA_KEY"')" "Language model" install_ollama; fi
+if [[ $WITH_SPEACHES -eq 1 ]]; then part "$(no stamped speaches "$SPEACHES_KEY")" "Speaches server" install_speaches; fi
+if [[ $SKIP_PLUGIN -eq 0 ]]; then
+  part "$(no eval '[[ -f "$PLUGIN_DIR/Jellyfin.Plugin.JellyDub.dll" ]] && stamped plugin "$PLUGIN_KEY"')" "Building the plugin" install_plugin
+fi
+part 1 "Saving your settings" finish_setup
+if [[ $SKIP_TESTS -eq 0 ]]; then part "$(no stamped tests "$TEST_KEY")" "Trying it out" try_it; fi
+if [[ $SKIP_PLUGIN -eq 0 && $NO_RESTART -eq 0 ]]; then part 1 "Restarting Jellyfin" restart_jellyfin; fi
 
 STEPS=${#TODO[@]}
-echo; echo "${BOLD}JellyDub $VERSION${RESET} for Jellyfin $JF: $STEPS steps, about $DOWNLOAD_GB GB more disk."
-echo "${DIM}Details go to $LOG${RESET}"
+echo
 echo "For media you legally own, for private viewing. How you use it is your responsibility, and it comes with no warranty."
 echo "${DIM}https://github.com/AMadTurtle/Jellydub/blob/main/DISCLAIMER.md${RESET}"
+echo
+echo "${BOLD}Whisper $WHISPER_MODEL, $ENGINE voices, on the $DEVICE_NAME. About $DOWNLOAD_GB GB more disk.${RESET}"
+if [[ ${#HERE[@]} -gt 0 ]]; then
+  echo "Already here, so skipped:"
+  for t in "${HERE[@]}"; do ok "$t"; done
+fi
+echo "To do:"
+i=0; for t in "${TODO[@]}"; do i=$((i + 1)); echo "    $i. ${t%%|*}"; done
+echo "${DIM}Everything below is also saved in $LOG. Ctrl-C stops it safely; running it again carries on.${RESET}"
+write_steps
 for t in "${TODO[@]}"; do step "${t%%|*}" "${t##*|}"; done
 rm -rf /opt/jellydub/.uv-cache          # several GB of downloaded packages, no longer needed
 
@@ -558,5 +597,8 @@ echo "  2. Find an episode under \"Hear it\", move the sliders until you like it
 echo "  3. Search for a show at the top and press Dub."
 if [[ -f "$ROOT/sample.mka" ]]; then echo "  A test recording is in $ROOT/sample.mka."; fi
 echo
-echo "  sudo jellydub setup    change what's installed      sudo jellydub sound   sliders in the terminal"
-echo "  sudo jellydub update   get the newest version       jellydub status       check that all is well"
+echo "Later on:"
+echo "  sudo jellydub setup    change what's installed"
+echo "  sudo jellydub sound    the sliders, in the terminal"
+echo "  sudo jellydub update   get the newest version"
+echo "  jellydub status        check that all is well"

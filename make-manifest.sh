@@ -42,6 +42,7 @@ python3 - "$OUT/manifest.json" "$VERSION" "$TARGET_ABI" "$URL/JellyDub_$VERSION.
 import json, os, sys, datetime
 path, version, abi, src, md5 = sys.argv[1:6]
 changelog = {
+ "2.4.0.0": "Installer: fixes the one-line install freezing on Ubuntu 26.04, and shows what it is doing",
  "2.3.0.0": "Adds a disclaimer: for legally owned media, private viewing, no warranty",
  "2.2.0.0": "Sliders, presets and scene previews; rebuilt installer",
  "2.1.0.0": "Word emphasis, story-aware direction, pronunciation notes",

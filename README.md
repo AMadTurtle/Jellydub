@@ -59,15 +59,17 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 On an Ubuntu server with Jellyfin from its official repository (not Docker):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/install.sh | bash
 ```
 
-That opens a setup screen. Move with the arrow keys:
+It asks for your password when it needs it, so leave out `sudo`. Then a setup screen opens. Move with the arrow keys:
 
 - **Install:** one *Quality* slider (Quick, Good, Great, Best) sets everything, and the rows below fine-tune it: voice engine, Whisper
   model, language model, and so on. It starts at what suits your hardware, and shows the disk space and a rough time per episode as you change things.
 - **Sound:** the same presets and sliders as the settings page in Jellyfin.
 - **Review:** what will be installed, and any warnings. Nothing happens until you press *Install*.
+
+After that it lists what's already there and what it's going to do, and shows each step's output and downloads as they happen.
 
 From a download or a clone, `sudo ./install-ubuntu.sh` does the same.
 
@@ -222,7 +224,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.3.0.0 && git push origin v2.3.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.3.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.4.0.0 && git push origin v2.4.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.4.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -273,6 +275,7 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 - **Flat, robotic delivery.** Raise **Expressiveness**, and use Chatterbox; Kokoro and Piper have no emotion control.
 - **Lines sound rushed.** Lower **Line length** if a language model rewrites the lines, or **Most a long line may be sped up**; long lines are then cut short instead.
 - **Opening/ending songs are "dubbed" as gibberish.** Turn on **Remove the Japanese voices**, which also helps Whisper ignore singing. You can also delete those lines from a `--dump-segments` file and re-run with `--segments-json`.
+- **The one-line install stops at "Downloading JellyDub..."** (2.2 and 2.3, on Ubuntu 26.04). Press Ctrl-C and use the command above, without `sudo`.
 - **The install failed.** It says which part and why; the whole log is in `/var/log/jellydub-install.log`. Run it again to carry on, or add `--repair` to redo every part.
 - **"Hear it" says it's waiting.** An episode is being dubbed; the preview goes next.
 - **Dub has music but no voices** (1.2 and older). The voice engine failed on every line and the
@@ -294,6 +297,8 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.4**: fixes the installer. The one-line install froze on Ubuntu 26.04 before its setup screen appeared; the command is now without `sudo`. The installer
+  also shows what it's doing again: what it found, what it's skipping, and the live output and download progress of every step.
 - **2.3**: a [disclaimer](DISCLAIMER.md), also shown on the setup screen, during installs and on the settings page.
 - **2.2**: rebuilt installer and sliders.
   - One-line install with a setup screen, a single *Quality* slider, and rough disk and time figures. Re-runs keep your settings and only do what's missing;
@@ -336,6 +341,7 @@ Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in th
 install.sh                        one-line install: downloads this and starts the installer
 install-ubuntu.sh                 does the installing, step by step
 setup/jellydub_setup.py           setup screen, options, what to install, writes the settings
+setup/show.py                     runs a step: shows its output live, logs it, stops it cleanly
 jellydub                          the "jellydub" command
 Jellyfin.Plugin.JellyDub/
   Plugin.cs                       plugin entry, writes the bundled worker to the data folder

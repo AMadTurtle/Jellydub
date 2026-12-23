@@ -17,7 +17,7 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 | `Worker/voicebox.py` | Chatterbox + speaker embeddings; runs in a **separate venv** (`/opt/jellydub/venv-voice`) |
 | `install.sh`, `jellydub` | One-line download-and-run; the command users get afterwards |
 | `setup/jellydub_setup.py` | All installer decisions: options, setup screen (curses), what to install, writing settings. Standard library only |
-| `install-ubuntu.sh` | Does the installing. Each part is a function run by `step` in the background, skipped when its stamp in `/opt/jellydub/.installed` matches |
+| `install-ubuntu.sh` | Does the installing. Each part is a function run by `step` through `setup/show.py`, skipped when its stamp in `/opt/jellydub/.installed` matches |
 | `tests/` | See *Verify* |
 | `make-manifest.sh`, `.github/workflows/release.yml` | Jellyfin plugin-repository manifest and tag-triggered release |
 | `fix-execstack.py` | Clears exec-stack flag on ctranslate2 libs (Speaches fails to start on new kernels otherwise) |
@@ -25,7 +25,7 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
   `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, `make-manifest.sh`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.3.0.0`).
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.4.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
 - **Secrets never go in URLs or argv:** keys travel in request bodies (browser to plugin) and environment variables (plugin to worker). Endpoints that fetch an admin-typed URL must refuse link-local/metadata addresses and not follow redirects.
@@ -44,7 +44,13 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 - Still needs a real server: actual Whisper, Kokoro, Chatterbox, Speaches and Ollama, a GPU, and how it sounds.
 
 ## Gotchas learned the hard way
-- **Installer:** all variables are set before the steps, because each step runs in a background subshell and can't pass any back. `[[ x ]] && y` inside
+- **Never pipe into `sudo`, and never run `sudo` in the background.** Ubuntu 26.04 has sudo-rs: with a piped stdin it leaves the command without a
+  keyboard, and suspends it (state `T`) the moment it touches the terminal, so `curl ... | sudo bash` froze before the setup screen (2.2, 2.3).
+  `install.sh` calls `sudo ... < /dev/tty` itself; steps use `setpriv` to become the jellyfin user. `InATerminal` in `tests/test_installer.py` types the
+  README's command into a real terminal; CI runs it on 26.04. Stand-ins for `sudo` hid this, so don't add one.
+- **The installer has to show what it's doing.** The owner found a quiet one off-putting. Steps run under `setup/show.py`, which gives them a terminal of their
+  own (so tools draw their progress bars) but not the real one. Announce each part with `detail`, and don't add `-q`.
+- **Installer:** all variables are set before the steps, because each step runs as its own script and can't pass any back. `[[ x ]] && y` inside
   `$(...)` in an assignment kills the script under `set -e` when x is false. Guard every variable in an `rm -rf` with `${VAR:?}`.
 - **Re-running the installer must not change saved settings.** `initial_choices` reads them back, `settings` writes only what the choices cover, and
   servers at non-local addresses are left alone.
