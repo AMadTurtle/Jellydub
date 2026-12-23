@@ -134,7 +134,7 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets pronunciation notes, one "term = how to say it" per line. A /phonemes/ value works with Kokoro.</summary>
     public string Pronunciations { get; set; } = string.Empty;
 
-    // ---- Dials (ranges, labels and presets are in tuning.json; tools/check.py keeps the defaults in step) ----
+    // ---- Dials (ranges, labels and presets are in tuning.json; tests/test_consistency.py checks that the defaults agree) ----
 
     /// <summary>Gets or sets the dub voices' level in the mix, in dB.</summary>
     public double DubVolume { get; set; } = 0;

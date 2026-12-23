@@ -47,7 +47,7 @@
     { "key": "RewriteFreedom", "group": "script", "label": "How freely lines are rewritten", "min": 0, "max": 1, "step": 0.05, "default": 0.3, "unit": "%",
       "low": "Word for word", "high": "Loose adaptation", "arg": "--rewrite-freedom",
       "help": "Low keeps the subtitle's wording. High lets the model rework jokes and idioms." },
-    { "key": "LineLength", "group": "script", "label": "Line length", "min": 12, "max": 22, "step": 1, "default": 17, "unit": "characters a second",
+    { "key": "LineLength", "group": "script", "label": "Line length", "min": 12, "max": 22, "step": 1, "default": 17, "unit": "chars/s",
       "low": "Shorter, relaxed", "high": "Fuller, faster", "arg": "--chars-per-second",
       "help": "How many words the model may fit into each line's time. Lower it if the dub sounds rushed." },
 
@@ -63,7 +63,7 @@
 
     { "key": "AudioBitrate", "group": "auto", "label": "Dub track quality", "min": 64, "max": 320, "step": 32, "default": 160, "unit": "kbps",
       "low": "Smaller files", "high": "Best", "arg": "--bitrate",
-      "help": "160 is transparent for most people." },
+      "help": "160 is plenty for speech over music." },
     { "key": "ItemAddedDelaySeconds", "group": "auto", "label": "Wait after a new episode appears", "min": 0, "max": 900, "step": 30, "default": 120, "unit": "s",
       "low": "Start at once", "high": "15 minutes",
       "help": "Gives the file time to finish copying." },

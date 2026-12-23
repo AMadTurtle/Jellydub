@@ -1,4 +1,4 @@
-# Compiles the plugin and runs the checks on every push and pull request.
+# Compiles the plugin and runs the tests on every push and pull request.
 name: Build
 on:
   push:
@@ -9,10 +9,20 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - name: Compile the plugin
         run: dotnet build Jellyfin.Plugin.JellyDub -c Release --nologo
+      - name: Check the shell scripts
+        run: shellcheck --severity=warning install-ubuntu.sh install.sh jellydub make-manifest.sh
+      - name: Tools for the tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg tmux
+          python3 -m venv "$RUNNER_TEMP/t" && "$RUNNER_TEMP/t/bin/pip" install -q numpy playwright
+      - name: Worker, settings page, setup screen
+        run: '"$RUNNER_TEMP/t/bin/python" -m unittest discover -s tests -v'
+      - name: Rehearse the installer
+        run: sudo env JELLYDUB_SANDBOX=1 "$RUNNER_TEMP/t/bin/python" -m unittest discover -s tests -p test_installer.py -v

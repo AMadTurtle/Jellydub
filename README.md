@@ -53,60 +53,53 @@ you enable it, anything with the *Anime* genre. Items that already have an Engli
 
 ## Install
 
-### Ubuntu bare metal: one command
-
-On a server where Jellyfin was installed from the official Jellyfin apt repository:
+On an Ubuntu server with Jellyfin from its official repository (not Docker):
 
 ```bash
-unzip jellyfin-plugin-jellydub-2.1.zip && cd jellyfin-plugin-jellydub
-sudo ./install-ubuntu.sh            # add --all for Piper and XTTS too, --with-speaches for Speaches
+curl -fsSL https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/install.sh | sudo bash
 ```
 
-The script:
-- installs the system packages
-- detects an NVIDIA GPU (with `--install-nvidia-driver` it installs the driver if one is missing)
-- creates `/opt/jellydub/venv` (Python 3.12) with PyTorch, faster-whisper, Kokoro and Demucs
-- creates a second environment, `/opt/jellydub/venv-voice`, for Chatterbox and speaker detection (it needs different library versions)
-- downloads the models into `/var/lib/jellyfin/jellydub-models`
-- installs the matching .NET SDK into `/opt/jellydub/dotnet`
-- builds the plugin against your exact Jellyfin version and installs it
-- writes default settings for your hardware
-- tests everything as the `jellyfin` user and restarts Jellyfin
+That opens a setup screen. Move with the arrow keys:
 
-Run `./install-ubuntu.sh --help` for all options. It's safe to re-run for updates. Re-running keeps
-your saved settings; add `--apply-recommended` to also switch them to the recommended voice setup
-(Chatterbox, voice removal, speaker detection). `--no-chatterbox` and `--no-demucs` skip those parts.
+- **Install:** one *Quality* slider (Quick, Good, Great, Best) sets everything, and the rows below fine-tune it: voice engine, Whisper
+  model, language model, and so on. It starts at what suits your hardware, and shows the disk space and a rough time per episode as you change things.
+- **Sound:** the same presets and sliders as the settings page in Jellyfin.
+- **Review:** what will be installed, and any warnings. Nothing happens until you press *Install*.
 
-The sections below are the manual steps, and the Docker route.
+From a download or a clone, `sudo ./install-ubuntu.sh` does the same.
 
-### 1. Build the plugin
+| Afterwards | |
+|---|---|
+| `sudo jellydub setup` | the setup screen again; only what you change gets installed |
+| `sudo jellydub sound` | just the sliders |
+| `sudo jellydub update` | newest version, keeping your settings |
+| `jellydub status`, `jellydub log` | what's running, and the last install's log |
+| `sudo jellydub uninstall` | removes everything except your dubs, settings and Ollama |
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) for Jellyfin 12.x.
+If an install stops or fails, run the same command again: finished parts are skipped.
 
-```bash
-cd Jellyfin.Plugin.JellyDub
-dotnet publish -c Release -o ../dist
-```
+**Without the screen.** Every choice is also an option, e.g. `sudo ./install-ubuntu.sh -y --quality best --preset action --set DubVolume=2`.
+`--help` lists the options and `--list-sliders` the sliders. With `-y`, anything you don't mention keeps its current value.
 
-Copy `dist/Jellyfin.Plugin.JellyDub.dll` into a new folder in your Jellyfin plugins directory, e.g.
-`/config/plugins/JellyDub_2.1.0.0/` (Docker) or `/var/lib/jellyfin/plugins/JellyDub_1.5.0.0/`
-(Debian/Ubuntu). Then restart Jellyfin.
+| Quality | Whisper | Voices | Also |
+|---|---|---|---|
+| Quick | small | Kokoro, one voice | Japanese stays faintly underneath |
+| Good | medium | Kokoro, one per character | Japanese voices removed |
+| Great | large-v3 | Chatterbox, cloned per character | Japanese voices removed |
+| Best | large-v3 | Chatterbox, cloned per character | plus a language model that rewrites and directs the lines |
 
-> Build against your server's exact version. The default is Jellyfin 12.4 on .NET 10. For other
-> versions, pass them on the command line, e.g. `-p:JellyfinVersion=12.2.0 -p:JellyfinTfm=net10.0`.
-> For the old 10.x line, use `-p:JellyfinVersion=10.11.11 -p:JellyfinTfm=net9.0`. Plugins built for 10.x
-> won't load on 12.x, and plugins built for 12.x won't load on 10.x.
+**Where things go:** programs in `/opt/jellydub`, models in `/var/lib/jellyfin/jellydub-models`, the install log in `/var/log/jellydub-install.log`.
+The plugin is compiled on your server against your exact Jellyfin version.
 
-### 2. Install the worker's Python environment
+### Docker
 
-**Docker (recommended).** Build the provided image. It's the official Jellyfin image plus a Python 3.12
-venv at `/opt/jellydub/venv`:
+Build the provided image (the official Jellyfin image plus a Python environment) and use `jellyfin-jellydub` in place of `jellyfin/jellyfin`:
 
 ```bash
 docker build -t jellyfin-jellydub .
 ```
 
-Then use `jellyfin-jellydub` in place of `jellyfin/jellyfin` in your compose file. For GPU support, add:
+For a GPU, add to the service in your compose file:
 
 ```yaml
     deploy:
@@ -118,54 +111,52 @@ Then use `jellyfin-jellydub` in place of `jellyfin/jellyfin` in your compose fil
               capabilities: [gpu]
 ```
 
-**Bare metal (Debian/Ubuntu).** Create the venv as the user Jellyfin runs as:
+Then build the plugin with the [.NET 10 SDK](https://dotnet.microsoft.com/download) and restart Jellyfin:
 
 ```bash
-sudo apt install python3-venv espeak-ng
-sudo mkdir -p /opt/jellydub && sudo chown jellyfin: /opt/jellydub
-sudo -u jellyfin python3 -m venv /opt/jellydub/venv
-sudo -u jellyfin /opt/jellydub/venv/bin/pip install -r worker-requirements.txt
-# NVIDIA GPU:
-sudo -u jellyfin /opt/jellydub/venv/bin/pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+dotnet publish Jellyfin.Plugin.JellyDub -c Release -o dist
+# copy dist/Jellyfin.Plugin.JellyDub.dll into /config/plugins/JellyDub/
 ```
 
-If `pip install kokoro` fails on a very new Python, create the venv with Python 3.12 instead (for example `uv venv --python 3.12 /opt/jellydub/venv`).
+Build against your server's version, e.g. `-p:JellyfinVersion=12.2.0 -p:JellyfinTfm=net10.0`, or `-p:JellyfinVersion=10.11.11 -p:JellyfinTfm=net9.0`
+for the 10.x line. The image doesn't include Chatterbox or speaker detection yet.
 
-Optional extras, installed into the same venv:
-- `pip install demucs`: needed for "Remove the Japanese voices".
-- `pip install coqui-tts`: needed for XTTS-v2 voice cloning.
-- `pip install piper-tts`: Piper. Then download a voice (`.onnx` + `.json`) and put the `.onnx` path in **Voice**.
+## Dialling in the sound
 
-For Chatterbox and speaker detection, make a separate Python 3.12 venv (it pins PyTorch 2.6 and
-Transformers 5.2, which would clash with the main one):
+*Dashboard → Plugins → JellyDub* starts with presets (Balanced, Action, Calm, Clear dialogue, Close to the original) and sliders for the mix,
+acting, timing and rewriting. The box next to each slider takes exact values.
 
-```bash
-uv venv --python 3.12 /opt/jellydub/venv-voice
-uv pip install --python /opt/jellydub/venv-voice/bin/python chatterbox-tts \
-  --extra-index-url https://download.pytorch.org/whl/cu124 --index-strategy unsafe-best-match
-```
+**Hear it on a real scene:** pick an episode, choose a spot and 10 to 60 seconds, and press *Hear it*. JellyDub dubs just that scene with the
+sliders as they are on the page, without saving anything or touching the episode. The last three takes stay on the page to compare. The first try
+of a scene takes longest; after that, only what your sliders changed is redone. A preview goes ahead of waiting episodes, but waits for one that is
+being dubbed. Voices are picked from the scene alone, so a full episode can cast characters differently.
 
-On RTX 50-series cards add `--override` with a file containing `torch==2.7.1` and `torchaudio==2.7.1`,
-and use the `cu128` index. The Docker image doesn't include this environment yet.
+| Slider | What it's for |
+|---|---|
+| Dub voices, Music and effects | their levels in the mix |
+| Dip the music under speech | lowers the soundtrack only while someone talks |
+| Room sound on the voices | 0 is a dry studio; more puts voices in the scene |
+| Expressiveness | how hard the dub follows the original acting. Above 80% can get theatrical |
+| Follow the actor's stress and pauses | leans on English words where the Japanese actor did |
+| Voice variation | Chatterbox: lower it if lines come out odd |
+| Hold on to the original voice's rhythm | Chatterbox: lower removes the Japanese accent cloning carries over; raise it if speech sounds slurred |
+| Speaking pace, Most a long line may be sped up | how fast lines are, and how much they're squeezed to fit |
+| Voice timing | shifts every line, for subtitles that run early or late |
+| How freely lines are rewritten, Line length | need a language model |
+| Telling characters apart, Most characters, Voice sample | under *Voices and speed* |
 
-### 3. Configure
-
-Go to *Dashboard → Plugins → JellyDub*:
-- Set **Anime libraries** to your library names.
-- Check that **Python interpreter** is `/opt/jellydub/venv/bin/python`.
-- Pick a Whisper model (use `medium` if you have no GPU) and a voice engine.
-
-Then use the search box to dub one episode as a test.
+Sliders the current engine doesn't use are dimmed and say why. Names, ranges, defaults and presets live in one file,
+`Configuration/tuning.json`, which both the settings page and the setup screen draw from.
 
 ## Better meaning: subtitles and a language model (optional)
 
-Whisper's translation is literal and sometimes wrong. Two settings under *Script: getting the meaning across* improve it:
+Whisper's translation is literal and sometimes wrong. Two settings under *Script and names* improve it:
 
 1. **English script from.** *Subtitles if found, otherwise Whisper* (`auto`) uses an English `.srt`/`.ass` next to the video (e.g. `Show S01E01.en.srt`) or a text track inside it. Signs, songs, karaoke, `[sound descriptions]`, `NAME:` labels and honorifics (unless *Keep honorifics*) are removed, and JellyDub's own `.English AI Dub` subtitle file is ignored. Subtitles also skip Whisper entirely, which saves time. *Subtitles only* fails the job if none are found. Image subtitles (PGS/VobSub) can't be read.
 2. **Rewrite lines with a language model.** Each line is rewritten as natural spoken English that keeps the meaning and tone and fits its time slot (about 17 characters per second; lines that come back too long get a second shortening pass). Lines the model fumbles keep their original text; if the model can't be reached the job fails with the reason.
 
 Pick the model server in the settings:
-- **Ollama:** `sudo ./install-ubuntu.sh --with-ollama` installs it and downloads `qwen2.5:7b-instruct` (about 5 GB, fits in 8 GB of GPU memory; `--llm-model NAME` for another). The installer sets `OLLAMA_KEEP_ALIVE=30s` so video memory is released before the voices run.
+- **Ollama:** `sudo jellydub setup` installs it: move *Language model* off *Off*. The medium model, `qwen2.5:7b-instruct`, is about 5 GB and fits in 8 GB of GPU memory. `--llm-model NAME` takes any other. The installer sets `OLLAMA_KEEP_ALIVE=30s` so video memory is released before the voices run.
 - **Speaches:** it forwards chat requests to Ollama (the installer points it there), so one address serves speech and text.
 - **Other OpenAI-compatible server:** any URL, model name and optional key.
 
@@ -180,8 +171,8 @@ Three things work together so the dub leans on the right words:
    so idioms, jokes, pronouns and names come out right, and it feeds the pronunciation notes below.
 2. **Direction.** The model then goes through the lines as a director: for each one a *style* (normal, shout, whisper, question,
    sarcastic, sad, happy, angry, tender, urgent) and the one to three *words to stress*. Style changes how much emotion the voice gets
-   and how loud the line is; a *question* gets its question mark. Needs *Let the model direct each line* (on by default with a model).
-3. **The original actor.** *Copy the original actor's stress and pauses* measures each Japanese line for where it got louder or higher
+   and how loud the line is; a *question* gets its question mark. Needs *Direct each line* (on by default with a model).
+3. **The original actor.** *Follow the actor's stress and pauses* measures each Japanese line for where it got louder or higher
    and where the actor paused, and maps those positions onto the English words. A word the model chose that the actor also leaned on is
    stressed harder; if the model chose nothing, the strongest peak is used. A pause in the original becomes a comma at the matching spot.
    It's a rough match, because Japanese and English word order differ, so treat it as a nudge.
@@ -190,7 +181,7 @@ How stress is applied depends on the voice engine: **Kokoro** reads `[word](+1)`
 no stress control, so they get the style (emotion, loudness), question marks and pause commas only; *Write stressed words in capitals*
 (experimental) tries capitals on Chatterbox and XTTS.
 
-**Pronunciation notes** (*Emphasis and pronunciation* in the settings): one `term = how to say it` per line, e.g. `Kamehameha = kah-meh-hah-meh-hah`.
+**Pronunciation notes** (*Script and names* in the settings): one `term = how to say it` per line, e.g. `Kamehameha = kah-meh-hah-meh-hah`.
 For Kokoro a value between slashes is read as phonemes: `Tanaka = /tɑːnɑːkɑː/`. Your lines beat the model's suggestions.
 
 **Editing by hand.** `--dump-segments lines.json` now includes `style`, `stress` (words) and `pause_after` (word numbers from 0) per
@@ -198,11 +189,10 @@ line. Edit them and re-run with `--segments-json`; lines that already have a sty
 
 ## Speaches (optional)
 
-[Speaches](https://github.com/speaches-ai/speaches) is an OpenAI-compatible speech server. With
-`--with-speaches` the installer sets it up as the `jellydub-speaches` service on `127.0.0.1:8010`
-(`--speaches-port N` to change it), downloads Whisper and Kokoro into it, and switches JellyDub to use
-it for both transcription and voices. You can also point JellyDub at an existing server under
-**Speaches server** in the plugin settings (there is a *Test connection* button).
+[Speaches](https://github.com/speaches-ai/speaches) is an OpenAI-compatible speech server. Most people don't need it. Turn on *Transcribe
+with a Speaches server* in `sudo jellydub setup` (or use `--with-speaches`) and the installer sets it up as the `jellydub-speaches` service on
+`127.0.0.1:8010` (`--speaches-port N` to change it). It only does the transcribing; for its voices too, pick *Speaches* as the voice engine. To use
+a server you already have, enter it under **Speaches server** in the plugin settings (there is a *Test connection* button).
 
 - Transcription goes through its translations endpoint, which detects the language itself (you can't pin it to Japanese).
 - Speaches voices are stock Kokoro voices, assigned per character; there is no voice cloning. Use Chatterbox if you want cloning.
@@ -229,32 +219,20 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.1.0.0 && git push origin v1.8.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.1.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.2.0.0 && git push origin v2.2.0.0` (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.2.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
 
 The official Jellyfin catalogue isn't an option: it only takes self-contained plugins, and this one needs the Python environment.
 
-## Voices: making the dub sound alive
+## Fixing the cast by hand
 
-Recommended setup: **Chatterbox**, **Remove the Japanese voices** on, **Detect speakers** on. Settings
-under *Voices and acting*:
-
-- **Expressiveness** (0–1, default 0.6): how much the dub follows the original acting. 0 gives an even
-  narrator read. Higher values give bigger shouts and softer whispers. Above ~0.8 can get theatrical.
-- **Accent control** (0–1, default 0.3): Chatterbox's CFG weight. Cloning from Japanese audio can carry a
-  Japanese accent into the English. Lower values reduce that; 0 removes it most but the delivery gets
-  looser. Raise it if speech sounds rushed or slurred.
-- **Blend into the scene**: a light room reflection and low-cut on the dub, so it doesn't sound
-  "pasted on". Turn off for a dry studio sound.
-
-**Fixing the cast by hand.** Run the worker with `--dump-segments lines.json`. Each line has a
+Run the worker with `--dump-segments lines.json`. Each line has a
 `"speaker"` field. Rename speakers to merge or split characters, then re-run with
 `--segments-json lines.json`. Speaker detection is skipped when every line already has a speaker.
 
-**Tuning detection.** `--cast-merge 0.03` merges similar-sounding speakers more eagerly (fewer
-characters); `-0.03` splits more. `--max-speakers` caps the cast (default 10).
+Often the *Telling characters apart* slider is enough.
 
 ## Test the worker by hand
 
@@ -272,7 +250,8 @@ writes it to `<jellyfin data dir>/jellydub/jellydub.py`:
 Useful flags:
 - `--separate demucs`: remove the original voices.
 - `--tts chatterbox`: voice cloning with emotion (needs `/opt/jellydub/venv-voice`, see `--voice-python`).
-- `--expressiveness 0.6`, `--cfg-weight 0.3`, `--no-blend`, `--no-cast`: the *Voices* settings above.
+- Every slider is an option too, e.g. `--expressiveness 0.6 --dub-gain-db 2` (`tuning.json` has the names).
+- `--clip-start 180 --clip-seconds 30 --cache-dir /tmp/jd`: just one scene, quickly.
 - `--dump-segments lines.json`: save the translation.
 - `--segments-json lines.json`: re-voice a translation you've hand-edited, skipping Whisper.
 - `--keep-work`: keep the intermediate files.
@@ -287,11 +266,12 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 - **"Could not start Python".** Check the interpreter path. In Docker, make sure you're running the `jellyfin-jellydub` image.
 - **Whisper runs on CPU despite a GPU.** The container can't see the GPU, or the CUDA libraries are missing. Check that `nvidia-smi` works inside the container.
 - **Everyone has the same voice.** You're on Kokoro without detection, or Piper. Switch to Chatterbox. If you are on Chatterbox, make sure *Remove the Japanese voices* is on; music in the reference clips ruins the cloning.
-- **English has a Japanese accent.** Lower **Accent control**.
+- **English has a Japanese accent.** Lower **Hold on to the original voice's rhythm**.
 - **Flat, robotic delivery.** Raise **Expressiveness**, and use Chatterbox; Kokoro and Piper have no emotion control.
-- **Lines sound rushed.** Lower **Max speed-up**. Long lines will then be cut short instead.
+- **Lines sound rushed.** Lower **Line length** if a language model rewrites the lines, or **Most a long line may be sped up**; long lines are then cut short instead.
 - **Opening/ending songs are "dubbed" as gibberish.** Turn on **Remove the Japanese voices**, which also helps Whisper ignore singing. You can also delete those lines from a `--dump-segments` file and re-run with `--segments-json`.
-- **Installer seems stuck on Kokoro.** Before 1.2 this was ffmpeg waiting on the terminal (fixed). Otherwise it's usually a stalled download from huggingface.co or github.com. The installer now shows each file it downloads, gives up on a dead connection after a minute, and retries without Hugging Face's Xet downloader. To see what's running right now: `ps -eo pid,etime,args --forest | grep -E 'python|uv|pip' | grep -v grep`.
+- **The install failed.** It says which part and why; the whole log is in `/var/log/jellydub-install.log`. Run it again to carry on, or add `--repair` to redo every part.
+- **"Hear it" says it's waiting.** An episode is being dubbed; the preview goes next.
 - **Dub has music but no voices** (1.2 and older). The voice engine failed on every line and the
   silent result was saved anyway. Update to 1.3, which reports the actual error instead, then use
   **Redo** on that episode (the broken file otherwise counts as an existing dub).
@@ -299,8 +279,8 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 - **No Dub button on item pages or no sidebar entry.** Install File Transformation and Plugin Pages, restart Jellyfin, and make sure you're signed in as an administrator.
 - **"no usable English subtitles found".** Set the script source to *Subtitles if found, otherwise Whisper*, or add an English `.srt`/`.ass` named like the video. Tracks with fewer than 10 dialogue lines are ignored.
 - **"can't reach the language model".** `systemctl status ollama`, then *Test model* in the settings. For Speaches the address is Speaches' own; Ollama must be running behind it.
-- **Stress or pauses sound wrong.** Turn off *Copy the original actor's stress and pauses*, or edit `style`/`stress`/`pause_after` in a
-  `--dump-segments` file. Stress marks only affect Kokoro. If Kokoro reads `[word](+1)` aloud or garbles a line, tell me; it falls back to plain text when the engine errors.
+- **Stress or pauses sound wrong.** Turn down *Follow the actor's stress and pauses*, or edit `style`/`stress`/`pause_after` in a
+  `--dump-segments` file. Stress marks only affect Kokoro. If Kokoro reads `[word](+1)` aloud or garbles a line, please open an issue; it falls back to plain text when the engine errors.
 - **A name is pronounced wrong.** Add `Name = respelling` under *How to say names and terms*.
 - **Rewritten lines sound too different.** Try a bigger model, or turn the rewrite off and rely on subtitles alone.
 - **Speaches: "can't reach Speaches".** `systemctl status jellydub-speaches` and `journalctl -u jellydub-speaches -n 50`.
@@ -311,6 +291,13 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.2**: rebuilt installer and sliders.
+  - One-line install with a setup screen, a single *Quality* slider, and rough disk and time figures. Re-runs keep your settings and only do what's missing;
+    interrupted installs carry on. New `jellydub` command.
+  - 20 sliders and five presets, on the settings page and in the terminal, with *Hear it* to try them on a real scene before saving.
+  - **Changed:** `--with-speaches` now only moves transcription to Speaches. It used to switch the voice engine too, which silently turned off voice
+    cloning even with `--apply-recommended`. Pick Speaches as the voice engine if you want its voices.
+  - Tests for the worker, settings page, setup screen and installer, run on GitHub with every change.
 - **2.1**: emphasis and understanding. A story brief for the language model, per-line direction (style and stressed words), the original
   actor's stress and pauses copied onto the English words, a pronunciation dictionary, and Kokoro stress marks. Ollama now gets an 8192-token context.
 - **2.0**: security hardening. The *Test connection* / *Test model* buttons now send API keys in the request body
@@ -341,21 +328,26 @@ Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in th
 ## Layout
 
 ```
+install.sh                        one-line install: downloads this and starts the installer
+install-ubuntu.sh                 does the installing, step by step
+setup/jellydub_setup.py           setup screen, options, what to install, writes the settings
+jellydub                          the "jellydub" command
 Jellyfin.Plugin.JellyDub/
   Plugin.cs                       plugin entry, writes the bundled worker to the data folder
-  PluginServiceRegistrator.cs     DI registration
-  Configuration/                  settings + settings page (search, queue, options)
-  Services/DubQueue.cs            one-at-a-time job queue with status
+  Configuration/tuning.json       the sliders and presets
+  Configuration/                  settings + settings page
+  Services/DubQueue.cs            one-at-a-time job queue; previews go first
   Services/DubWorkerService.cs    runs jobs, refreshes items afterwards
   Services/WorkerRunner.cs        launches Python, parses progress
   Services/LibraryWatcher.cs      "new item added" trigger
   Services/DubEligibility.cs      which items qualify, sidecar file names
-  ScheduledTasks/DubMissingTask.cs  nightly sweep
-  Api/JellyDubController.cs       /JellyDub/Items/{id}/Dub, /JellyDub/Status, Search, Items/{id}/Info (admin only)
-  Worker/jellydub.py              the dubbing pipeline (embedded in the DLL)
-  Web/                            item-page button script, Plugin Pages fragment
   Services/WebIntegration.cs      registers with File Transformation / Plugin Pages
+  ScheduledTasks/DubMissingTask.cs  nightly sweep
+  Api/JellyDubController.cs       /JellyDub/... (admin only): dub, search, status, preview, tests
+  Web/                            item-page button script, Plugin Pages fragment
+  Worker/jellydub.py              the dubbing pipeline (embedded in the DLL)
   Worker/voicebox.py              Chatterbox + speaker embeddings, runs in venv-voice
+tests/                            python3 -m unittest discover -s tests
 AGENTS.md, CLAUDE.md          guide for AI agents working on the code
 Dockerfile, worker-requirements.txt, build.yaml
 ```

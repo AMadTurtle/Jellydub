@@ -18,8 +18,8 @@
         #JellyDubConfigPage .jdTop label { flex: 1; min-width: 0; }
         #JellyDubConfigPage .jdNum { width: 5em; padding: .35em .4em; text-align: right; font: inherit; color: inherit;
             background: rgba(128,128,128,.18); border: 1px solid rgba(128,128,128,.35); border-radius: .25em; }
-        #JellyDubConfigPage .jdUnit { opacity: .75; font-size: .9em; }
-        #JellyDubConfigPage .jdReset { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: .4em .5em;
+        #JellyDubConfigPage .jdUnit { opacity: .75; font-size: .9em; min-width: 3em; }
+        #JellyDubConfigPage .jdReset { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0 .8em;
             border-radius: .25em; text-decoration: underline; }
         #JellyDubConfigPage .jdReset[disabled] { visibility: hidden; }
         #JellyDubConfigPage input[type=range].jdRange { width: 100%; height: 2.2em; margin: .1em 0 0; accent-color: #00a4dc; cursor: pointer; display: block; }
@@ -342,9 +342,9 @@
                     const label = el('label', { htmlFor: id, textContent: def.label });
                     const why = el('div', { className: 'fieldDescription jdWhy', hidden: true });
                     const root = el('div', { className: 'jdSlider' },
-                        el('div', { className: 'jdTop' }, label, reset, num, unit),
+                        el('div', { className: 'jdTop' }, label, num, unit),
                         range,
-                        el('div', { className: 'jdEnds' }, el('span', { textContent: def.low }), el('span', { textContent: def.high })),
+                        el('div', { className: 'jdEnds' }, el('span', { textContent: def.low }), reset, el('span', { textContent: def.high })),
                         el('div', { className: 'fieldDescription', textContent: def.help }), why);
                     root.dataset.key = def.key;
                     let value = def.default;
@@ -508,6 +508,10 @@
 
                 let searchTimer = null;
                 let searchSeq = 0;
+                // Enter in these boxes would otherwise save the whole form.
+                $('#JellyDubConfigForm').addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter' && e.target.matches('.jdTrySearch, .jdNum')) { e.preventDefault(); if (e.target.matches('.jdNum')) e.target.blur(); }
+                });
                 $('.jdTrySearch').addEventListener('input', function () {
                     clearTimeout(searchTimer);
                     const term = this.value.trim();

@@ -8,20 +8,24 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 | Path | Role |
 |---|---|
 | `Jellyfin.Plugin.JellyDub/Plugin.cs`, `PluginServiceRegistrator.cs` | Entry, DI. Plugin writes the embedded worker to `<data>/jellydub/` |
-| `Configuration/PluginConfiguration.cs` + `configPage.html` | Settings. **Every setting needs a property, an input id and an entry in the page script's field lists** (a typo fails silently) |
+| `Configuration/tuning.json` | **Every slider and preset**: key, range, default, worker option. The settings page and the setup screen both draw from it |
+| `Configuration/PluginConfiguration.cs` + `configPage.html` | Settings. A slider needs a property, a `tuning.json` entry, a `Num(...)` line in `WorkerRunner` and a worker option. Anything else needs a property, an input id and an entry in the page's field lists |
 | `Services/` | `DubQueue` (one job at a time), `DubWorkerService`, `WorkerRunner` (launches Python, parses `JELLYDUB_STAGE/PROGRESS` lines), `LibraryWatcher`, `DubEligibility`, `WebIntegration` |
 | `Api/JellyDubController.cs` | `/JellyDub/*` endpoints, admin-only (policy `RequiresElevation`) except `web.js` |
 | `Web/jellydub-web.js`, `jellydub-page.html` | Browser script and Plugin Pages fragment (embedded resources) |
 | `Worker/jellydub.py` | Pipeline: extract, Demucs, transcribe/translate, cast, emotion, TTS, time-fit, mix |
 | `Worker/voicebox.py` | Chatterbox + speaker embeddings; runs in a **separate venv** (`/opt/jellydub/venv-voice`) |
-| `install-ubuntu.sh` | Idempotent Ubuntu installer; also the real compile test |
+| `install.sh`, `jellydub` | One-line download-and-run; the command users get afterwards |
+| `setup/jellydub_setup.py` | All installer decisions: options, setup screen (curses), what to install, writing settings. Standard library only |
+| `install-ubuntu.sh` | Does the installing. Each part is a function run by `step` in the background, skipped when its stamp in `/opt/jellydub/.installed` matches |
+| `tests/` | See *Verify* |
 | `make-manifest.sh`, `.github/workflows/release.yml` | Jellyfin plugin-repository manifest and tag-triggered release |
 | `fix-execstack.py` | Clears exec-stack flag on ctranslate2 libs (Speaches fails to start on new kernels otherwise) |
 
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
-  `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, the installer's `meta.json`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.1.0.0`).
+  `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, `make-manifest.sh`
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.2.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
 - **Secrets never go in URLs or argv:** keys travel in request bodies (browser to plugin) and environment variables (plugin to worker). Endpoints that fetch an admin-typed URL must refuse link-local/metadata addresses and not follow redirects.
@@ -29,15 +33,21 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 - Keep `/etc`, models and venvs out of the repo. Worker runs as the `jellyfin` user.
 
 ## Verify before claiming done
-The sandbox usually has **no dotnet** and no network to NuGet, so C# cannot be compiled there.
-- C#: check APIs against the Jellyfin v12.4 source; say plainly that it is uncompiled. Real compile happens in
-  `install-ubuntu.sh` or the GitHub release workflow.
-- Python: `python3 -m py_compile Worker/*.py`; run the stub-episode tests (fake voicebox, fake Speaches HTTP server).
-- JS: `node --check Web/jellydub-web.js` and on the script extracted from `configPage.html`.
-- Shell: `bash -n install-ubuntu.sh`, `bash -n make-manifest.sh`.
-- Cross-check settings fields (JS list vs input ids vs C# properties).
+- `python3 -m unittest discover -s tests`: consistency across files, the worker (real ffmpeg, stand-in voice and language model), the settings page in
+  Chrome, and the setup screen in tmux. Tests skip themselves when a tool is missing, so read the output.
+- `sudo JELLYDUB_SANDBOX=1 python3 -m unittest discover -s tests -p test_installer.py`: rehearses the installer with stand-ins for downloads. **It wipes
+  `/opt/jellydub` and `/var/lib/jellyfin`: throwaway machines only.**
+- No dotnet locally? Push a branch: the *Build* workflow compiles the plugin and runs all of the above.
+- Still needs a real server: actual Whisper, Kokoro, Chatterbox, Speaches and Ollama output, and Jellyfin itself.
 
 ## Gotchas learned the hard way
+- **Installer:** all variables are set before the steps, because each step runs in a background subshell and can't pass any back. `[[ x ]] && y` inside
+  `$(...)` in an assignment kills the script under `set -e` when x is false. Guard every variable in an `rm -rf` with `${VAR:?}`.
+- **Re-running the installer must not change saved settings.** `initial_choices` reads them back, `settings` writes only what the choices cover, and
+  servers at non-local addresses are left alone.
+- **Previews** (`DubJob.Preview`) use settings from the request, except the program paths, which always come from the saved settings. `Cache` in the worker
+  keeps audio, script and direction per scene; anything that changes the script must be part of `script_key`.
+- `BlendVoices` and `MatchEmphasis` are the old on/off versions of two sliders (`offSwitch` in `tuning.json`): false reads as 0.
 - **ffmpeg under a tty/`timeout` stops on SIGTTIN.** Always `-nostdin` and `stdin=DEVNULL` for child processes (`no_tty()` in the worker, `</dev/null` in the installer).
 - **`timeout` can't run shell functions.** Put the work in a script file.
 - **Chatterbox** pins torch 2.6, needs its own venv and `setuptools<81` (resemble-perth watermarker is `None` otherwise: `'NoneType' object is not callable` on every line). `ensure_watermarker()` falls back with a warning.

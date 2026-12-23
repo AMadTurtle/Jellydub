@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The "jellydub" command, put in /usr/local/bin by install-ubuntu.sh.
+set -euo pipefail
+ROOT=/opt/jellydub; SRC="$ROOT/src"
+REPO=https://github.com/AMadTurtle/Jellydub
+usage() {
+  cat <<TXT
+sudo jellydub setup [options]   change what's installed and how it sounds (options: jellydub setup --help)
+sudo jellydub sound             just the sound sliders
+sudo jellydub update            get the newest version and install it, keeping your settings
+sudo jellydub uninstall         remove JellyDub (finished dubs stay)
+jellydub status                 what's installed and running
+jellydub log                    the log of the last install
+TXT
+}
+need_root() { [[ $EUID -eq 0 ]] || { echo "Run it with sudo: sudo jellydub $*" >&2; exit 1; }; }
+data() {
+  local d=""
+  # shellcheck disable=SC1091
+  if [[ -f /etc/default/jellyfin ]]; then d="$(set +eu; . /etc/default/jellyfin >/dev/null 2>&1; echo "${JELLYFIN_DATA_DIR:-}")"; fi
+  echo "${d:-/var/lib/jellyfin}"
+}
+show()    { printf '  %-18s%s\n' "$1" "${2:-$3}"; }
+service() { show "$2" "$(systemctl is-active "$1" 2>/dev/null || true)" unknown; }
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  setup)  [[ " $* " == *" --help "* || " $* " == *" --list-sliders "* ]] || need_root setup "$@"; exec "$SRC/install-ubuntu.sh" "$@" ;;
+  sound)  need_root sound "$@"; exec "$SRC/install-ubuntu.sh" --sound-only "$@" ;;
+  update)
+    need_root update "$@"
+    tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
+    echo "Getting the newest version from $REPO ..."
+    curl -fsSL "$REPO/archive/refs/heads/main.tar.gz" | tar -xz -C "$tmp" --strip-components=1
+    "$tmp/install-ubuntu.sh" -y "$@" ;;
+  status)
+    d="$(data)"
+    show Plugin "$(find "$d/plugins" -maxdepth 1 -name 'JellyDub_*' -printf '%f\n' 2>/dev/null | sort | tail -1)" "not installed"
+    service jellyfin Jellyfin
+    if [[ -f /etc/systemd/system/jellydub-speaches.service ]]; then service jellydub-speaches Speaches; fi
+    if command -v ollama >/dev/null; then service ollama Ollama; fi
+    show GPU "$(nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null | head -1 || true)" none
+    show Programs "$(du -sh "$ROOT" 2>/dev/null | cut -f1 || true)" none
+    show Models "$(du -sh "$d/jellydub-models" 2>/dev/null | cut -f1 || true)" none ;;
+  log) "${PAGER:-less}" /var/log/jellydub-install.log ;;
+  uninstall)
+    need_root uninstall
+    d="$(data)"
+    [[ -d "$d/plugins" ]] || { echo "Can't find Jellyfin's data folder ($d), so nothing was removed." >&2; exit 1; }
+    cat <<TXT
+This removes the plugin, $ROOT, the models in $d/jellydub-models
+and the Speaches service, then restarts Jellyfin.
+Finished dubs, your JellyDub settings and Ollama stay.
+TXT
+    read -r -p "Type yes to go ahead: " reply
+    [[ "$reply" == yes ]] || { echo "Nothing was removed."; exit 0; }
+    systemctl disable --now jellydub-speaches 2>/dev/null || true
+    rm -f /etc/systemd/system/jellydub-speaches.service /etc/systemd/system/jellyfin.service.d/jellydub.conf \
+          /etc/systemd/system/ollama.service.d/jellydub.conf
+    for old in "${d:?}"/plugins/JellyDub_*/; do
+      if [[ -f "${old}Jellyfin.Plugin.JellyDub.dll" ]]; then rm -rf "${old:?}"; fi
+    done
+    rm -rf "${d:?}/jellydub-models" "${d:?}/data/jellydub" /opt/jellydub
+    systemctl daemon-reload
+    systemctl restart jellyfin
+    rm -f /usr/local/bin/jellydub
+    echo "JellyDub is gone. To remove the dubs too, delete the files ending in \".English AI Dub.en.mka\"." ;;
+  help|-h|--help) usage ;;
+  *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+esac
