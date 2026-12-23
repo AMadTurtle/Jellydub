@@ -1,7 +1,7 @@
 ---
 name: "JellyDub"
 guid: "6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41"
-version: "2.3.0.0"
+version: "2.4.0.0"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "AI English dubs for anime"

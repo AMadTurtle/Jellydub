@@ -4,6 +4,7 @@ It writes to /opt/jellydub, /etc/systemd and /var/lib/jellyfin, so it only runs 
 throwaway machine."""
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -39,6 +40,7 @@ exec $REALPY "$@"
 """,
     "uv": r"""#!/bin/bash
 echo "uv $*" >> $CALLS
+echo "Resolved packages for: $*"
 case "$1" in
   python) mkdir -p "$UV_PYTHON_INSTALL_DIR" ;;
   venv) d="${@: -1}"; mkdir -p "$d/bin"; cp $STUBS/venv-python "$d/bin/python" ;;
@@ -49,7 +51,6 @@ esac
 exit 0
 """,
     "venv-python": VENV_PYTHON,
-    "sudo": '#!/bin/bash\nshift 2\nexec "$@"\n',
     "apt-get": '#!/bin/bash\necho "apt-get $*" >> $CALLS\n[[ "$*" == *install* ]] && touch $STUBS/.apt\nexit 0\n',
     "dpkg-query": r"""#!/bin/bash
 [[ "$*" == *jellyfin-server* ]] && { echo -n "12.4+ubu2604"; exit 0; }
@@ -57,7 +58,7 @@ exit 0
 """,
     "systemctl": '#!/bin/bash\necho "systemctl $*" >> $CALLS\nexit 0\n',
     "journalctl": "#!/bin/bash\nexit 0\n",
-    "nvidia-smi": '#!/bin/bash\n[[ -n "$NO_GPU" ]] && exit 9\n[[ "$*" == *-L* ]] && echo "GPU 0: Test"\n[[ "$*" == *memory.total* ]] && echo "Test GPU, 8192, 7.5, 580"\nexit 0\n',
+    "nvidia-smi": '#!/bin/bash\n[[ -n "$NO_GPU" ]] && exit 9\n[[ "$*" == *-L* ]] && echo "GPU 0: Test"\nif [[ "$*" == *memory.total* ]]; then echo "Test GPU, 8192, 7.5, 580"; elif [[ "$*" == *gpu=name* ]]; then echo "Test GPU"; fi\nexit 0\n',
     "lspci": "#!/bin/bash\nexit 0\n",
     "git": '#!/bin/bash\necho "git $*" >> $CALLS\n[[ "$1" == clone ]] && mkdir -p "${@: -1}/.git"\nexit 0\n',
     "curl": r"""#!/bin/bash
@@ -94,6 +95,8 @@ class Installer(unittest.TestCase):
                 f.write(text)
             os.chmod(f.name, 0o755)
         self.calls = os.path.join(self.stubs, "calls")
+        open(self.calls, "w").close()
+        os.chmod(self.calls, 0o666)                       # the test dubs run as the jellyfin user
         self.env = {**os.environ, "PATH": self.stubs + ":" + os.environ["PATH"], "STUBS": self.stubs, "CALLS": self.calls,
                     "REALPY": sys.executable, "FAIL_ON": "", "HANG_ON": "", "NO_GPU": ""}
 
@@ -123,11 +126,15 @@ class Installer(unittest.TestCase):
         return r.stdout + r.stderr
 
     def steps(self, text):
-        return re.findall(r"✓ \[\d+/\d+\] (.+?) \(", text)
+        return re.findall(r"✓ (.+?) \(took", text)
 
     def test_first_run_then_again_then_changes(self):
         text = self.install("-y")
         self.assertIn("media you legally own", text)
+        # It shows what it finds, what it's doing, and what the tools it runs are saying.
+        for shown in ("Jellyfin 12.4.0", "GPU: Test GPU", "[2/8] Speech recognition and mixing", "→ PyTorch", "Resolved packages for: pip install",
+                      "→ a short test dub with Chatterbox", "Settings changed: "):
+            self.assertIn(shown, text)
         everything = self.steps(text)
         self.assertEqual(everything, ["System packages", "Speech recognition and mixing", "Voice cloning and speaker detection",
                                       "Downloading the models", "Building the plugin", "Saving your settings", "Trying it out", "Restarting Jellyfin"])
@@ -141,7 +148,9 @@ class Installer(unittest.TestCase):
 
         # Running it again does next to nothing and keeps what was changed in Jellyfin.
         S.write_settings(CONF, {"Expressiveness": 0.77, "TrackTitle": "Mine"})
-        self.assertEqual(self.steps(self.install("-y")), ["Saving your settings", "Restarting Jellyfin"])
+        text = self.install("-y")
+        self.assertEqual(self.steps(text), ["Saving your settings", "Restarting Jellyfin"])
+        self.assertIn("Already here, so skipped:\n  ✓ System packages\n  ✓ Speech recognition and mixing", text)
         c = S.read_config(CONF)
         self.assertEqual((c["Expressiveness"], c["TrackTitle"]), ("0.77", "Mine"))
         self.assertNotIn("uv ", self.did)
@@ -227,6 +236,103 @@ class Installer(unittest.TestCase):
             r = subprocess.run(["bash", "-s", "--", "-y", "--quality", "quick", "--skip-tests"], stdin=f, env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(S.read_config(CONF)["WhisperModel"], "small")
+
+
+@unittest.skipUnless(os.environ.get("JELLYDUB_SANDBOX") and os.geteuid() == 0 and shutil.which("tmux") and shutil.which("sudo"),
+                     "changes system folders; needs root, JELLYDUB_SANDBOX=1, tmux and sudo")
+class InATerminal(Installer):
+    """What a person sees: an ordinary user, a real terminal, the real sudo, and the command from the README."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run("id jdtester >/dev/null 2>&1 || useradd -m jdtester", shell=True, check=True)
+        rule = "/etc/sudoers.d/jdtester"
+        with open(rule, "w") as f:
+            f.write("jdtester ALL=(ALL) NOPASSWD: ALL\nDefaults:jdtester !env_reset, !secure_path\n" if b"sudo-rs" not in subprocess.run(
+                ["sudo", "--version"], capture_output=True).stdout else "jdtester ALL=(ALL) NOPASSWD: ALL\n")
+        os.chmod(rule, 0o440)
+        self.addCleanup(os.remove, rule)
+        # sudo drops the environment, so the stand-ins get it from a wrapper around the real installer.
+        src = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        subprocess.run(f"cd {ROOT} && tar -c --exclude=.git . | tar -x -C {src}", shell=True, check=True)
+        os.rename(src + "/install-ubuntu.sh", src + "/real.sh")
+        keep = "".join(f"export {k}={shlex.quote(self.env[k])}\n" for k in ("PATH", "STUBS", "CALLS", "REALPY", "FAIL_ON", "HANG_ON", "NO_GPU"))
+        with open(src + "/install-ubuntu.sh", "w") as f:
+            f.write(f"#!/bin/bash\n{keep}exec \"$(dirname \"$0\")/real.sh\" \"$@\"\n")
+        os.chmod(f.name, 0o755)
+        self.source = src
+        self.tar = os.path.join(self.stubs, "main.tar.gz")
+        self.pack()
+        shutil.copy(ROOT + "/install.sh", self.stubs + "/install.sh")
+        os.chmod(self.stubs + "/install.sh", 0o644)
+        self.name = "jd" + os.path.basename(self.stubs)
+        subprocess.run(["tmux", "-u", "new-session", "-d", "-s", self.name, "-x", "90", "-y", "50", "su - jdtester -s /bin/bash"], check=True)
+        self.addCleanup(subprocess.run, ["tmux", "kill-session", "-t", self.name], capture_output=True)
+        time.sleep(1)
+
+    def pack(self):
+        subprocess.run(["tar", "-czf", self.tar, "--transform", "s,^\\.,Jellydub-main,", "-C", self.source, "."], check=True)
+
+    def type(self, *keys):
+        for k in keys:
+            subprocess.run(["tmux", "send-keys", "-t", self.name, k], check=True)
+            time.sleep(0.15)
+
+    def see(self):
+        return subprocess.run(["tmux", "capture-pane", "-p", "-S", "-500", "-t", self.name], capture_output=True, text=True).stdout
+
+    def wait(self, text, seconds=30):
+        end = time.time() + seconds
+        while time.time() < end:
+            if text in self.see():
+                return self.see()
+            time.sleep(0.2)
+        self.fail(f"{text!r} never showed up:\n{self.see()}\n" + subprocess.run(
+            "ps -eo pid,ppid,pgid,sid,tty,stat,args | grep -i 'jelly\\|sudo\\|install' | cut -c1-150", shell=True, capture_output=True, text=True).stdout)
+
+    def run_line(self, line):
+        self.type(f"export JELLYDUB_SOURCE=file://{self.tar}; clear; {line}; echo CODE $?", "Enter")
+
+    def test_the_command_from_the_readme(self):
+        with open(ROOT + "/README.md") as f:
+            self.assertIn("main/install.sh | bash\n", f.read())
+        self.run_line(f"cat {self.stubs}/install.sh | bash")
+        self.wait("Quality")
+        self.type("Tab", "Tab")
+        self.wait("[ Install ]")
+        self.type("Enter")
+        text = self.wait("CODE", 90)
+        self.assertIn("CODE 0", text)
+        self.assertIn("JellyDub is ready.", text)
+        self.assertIn("→ PyTorch", text)
+        self.assertEqual(S.read_config(CONF)["TtsEngine"], "chatterbox")
+
+    def test_piped_into_sudo_it_explains_instead_of_freezing(self):
+        self.run_line(f"cat {self.stubs}/install.sh | sudo bash")
+        text = self.wait("CODE")
+        self.assertIn("install.sh | bash", text)
+        self.assertIn("CODE 1", text)
+        self.assertFalse(os.path.exists(OPT))
+
+    def test_ctrl_c_while_it_works(self):
+        with open(self.source + "/install-ubuntu.sh") as f:
+            text = f.read()
+        with open(self.source + "/install-ubuntu.sh", "w") as f:
+            f.write(text.replace("export HANG_ON=''", "export HANG_ON=chatterbox-tts"))
+        self.pack()
+        self.run_line(f"cat {self.stubs}/install.sh | bash -s -- -y")
+        self.wait("→ Chatterbox and PyTorch")
+        self.wait("still working", 15)                                          # says so when a tool goes quiet
+        self.type("C-c")
+        self.wait("Stopped. Run it again to carry on")
+        self.wait("CODE")
+        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 300"], capture_output=True).stdout, b"")
+
+
+# The rehearsals above don't need repeating in a terminal.
+for _name in [n for n in dir(Installer) if n.startswith("test_")]:
+    setattr(InATerminal, _name, None)
 
 
 if __name__ == "__main__":
