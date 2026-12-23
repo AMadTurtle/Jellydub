@@ -18,10 +18,12 @@ jobs:
         run: dotnet build Jellyfin.Plugin.JellyDub -c Release --nologo
       - name: Check the shell scripts
         run: shellcheck --severity=warning install-ubuntu.sh install.sh jellydub make-manifest.sh
-      - name: Tools for the tests
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg tmux
-          sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q numpy playwright
+      - name: ffmpeg and tmux for the tests
+        timeout-minutes: 5
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg tmux
+      - name: Python for the tests
+        timeout-minutes: 5
+        run: sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install numpy playwright
       - name: Worker, settings page, setup screen
         run: /opt/t/bin/python -m unittest discover -s tests -v
       - name: Load it into a real Jellyfin
