@@ -113,10 +113,13 @@ class RealJellyfin(unittest.TestCase):
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(URL + "/web/")
-            page.evaluate("""([url, id, token, user]) => { localStorage.setItem('enableAutoLogin', 'true');
-                localStorage.setItem('jellyfin_credentials', JSON.stringify({ Servers: [{ ManualAddress: url, LocalAddress: url, LastConnectionMode: 2,
-                manualAddressOnly: true, Id: id, Name: 'x', AccessToken: token, UserId: user, DateLastAccessed: Date.now() }] })); }""",
-                          [URL, self.server, self.token, self.user])
+            page.wait_for_selector("input[type=password]:visible, .btnManual:visible", timeout=60000)
+            if page.locator(".btnManual:visible").count():
+                page.click(".btnManual")
+            page.locator("form input[type=text]:visible").first.fill("admin")
+            page.locator("form input[type=password]:visible").first.fill("pw-Admin1")
+            page.locator("form button[type=submit]:visible").first.click()
+            page.wait_for_url("**/web/#/home*", timeout=60000)
             for visit in (1, 2):                                                    # Jellyfin keeps old copies of pages around
                 page.goto(URL + "/web/#/dashboard")
                 page.reload()
