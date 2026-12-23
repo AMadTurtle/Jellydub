@@ -1,0 +1,12 @@
+name: Experiment
+on: { push: { branches: ['setup-rebuild'] } }
+jobs:
+  x:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg tmux python3-numpy >/dev/null
+          sudo --version; readlink -f $(which sudo)
+          sudo python3 tests/exp.py
