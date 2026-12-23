@@ -1,0 +1,20 @@
+[
+  {
+    "guid": "6b0f5f8e-2a8c-4d4e-9c3f-5d1a7e2b9c41",
+    "name": "JellyDub",
+    "category": "General",
+    "overview": "AI English dubs for anime",
+    "description": "Generates AI English dub audio tracks for anime with Whisper and text-to-speech. Needs the worker Python environment: run install-ubuntu.sh from the project.",
+    "owner": "local",
+    "versions": [
+      {
+        "version": "2.2.0.0",
+        "changelog": "Sliders, presets and scene previews; rebuilt installer",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/AMadTurtle/Jellydub/releases/download/v2.2.0.0/JellyDub_2.2.0.0.zip",
+        "checksum": "cc10fd9d4084e882313f5a8a1e0fea94",
+        "timestamp": "2026-12-23T14:18:14Z"
+      }
+    ]
+  }
+]
