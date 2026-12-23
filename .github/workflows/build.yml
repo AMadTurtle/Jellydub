@@ -1,0 +1,18 @@
+# Compiles the plugin and runs the checks on every push and pull request.
+name: Build
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Compile the plugin
+        run: dotnet build Jellyfin.Plugin.JellyDub -c Release --nologo
