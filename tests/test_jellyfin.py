@@ -121,7 +121,13 @@ class RealJellyfin(unittest.TestCase):
                 page.goto(URL + "/web/#/dashboard")
                 page.reload()
                 page.goto(URL + "/web/#/configurationpage?name=JellyDub")
-                page.wait_for_selector("#JellyDubConfigPage:not(.hide) .jdSlider", timeout=60000)
+                try:
+                    page.wait_for_selector("#JellyDubConfigPage:not(.hide) .jdSlider", timeout=60000)
+                except Exception:
+                    if os.environ.get("SHOT"):
+                        page.screenshot(path=os.environ["SHOT"], type="jpeg", quality=50)
+                    raise AssertionError(f"visit {visit}: no sliders. At {page.url}\nPage says: {page.inner_text('body')[:1500]}\nErrors: {errors}\n"
+                                         + page.evaluate("[...document.querySelectorAll('#JellyDubConfigPage')].map(e => e.className + ' | ' + Object.keys(e.dataset)).join('\\n')"))
             p = page.locator("#JellyDubConfigPage:not(.hide)")
             self.assertEqual(p.locator(".jdSlider").count(), 20)
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 412)
