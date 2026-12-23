@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.JellyDub.Configuration;
 using Jellyfin.Plugin.JellyDub.Services;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -161,6 +162,90 @@ public class JellyDubController : ControllerBase
     /// <summary>The JellyDub page shown through the Plugin Pages plugin's sidebar entry.</summary>
     [HttpGet("Page")]
     public ActionResult Page() => Resource("jellydub-page.html", "text/html");
+
+    /// <summary>The sliders and presets the settings page draws.</summary>
+    [HttpGet("Tuning")]
+    public ActionResult Tuning() => Resource("tuning.json", "application/json");
+
+    /// <summary>Renders a short scene with settings that haven't been saved, to hear what the sliders do.</summary>
+    [HttpPost("Preview")]
+    public ActionResult StartPreview([FromBody] PreviewBody body)
+    {
+        var item = _libraryManager.GetItemById(body.ItemId);
+        if (item is null || !DubEligibility.IsDubbable(item))
+        {
+            return NotFound();
+        }
+
+        // Which programs run always comes from the saved settings, not from the request.
+        var plugin = Plugin.Instance!;
+        var settings = body.Settings;
+        if (settings is null)
+        {
+            return BadRequest();
+        }
+
+        settings.PythonPath = plugin.Configuration.PythonPath;
+        settings.VoicePythonPath = plugin.Configuration.VoicePythonPath;
+        settings.WorkDirectory = plugin.Configuration.WorkDirectory;
+        settings.ModelDirectory = plugin.Configuration.ModelDirectory;
+        settings.TimeoutMinutes = 60;
+
+        var seconds = Math.Clamp(body.Seconds, 5, 120);
+        var length = item.RunTimeTicks is long ticks ? TimeSpan.FromTicks(ticks).TotalSeconds : double.MaxValue;
+        var start = Math.Clamp(body.StartSeconds, 0, Math.Max(0, length - seconds));
+
+        var dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(plugin.WorkerScriptPath)!, "previews");
+        System.IO.Directory.CreateDirectory(dir);
+        foreach (var old in System.IO.Directory.GetFiles(dir, "*.m4a"))
+        {
+            TryDelete(old);
+        }
+
+        var output = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N") + ".m4a");
+        _queue.EnqueuePreview(item.Id, item.Name, new PreviewRequest(settings, start, seconds, output, System.IO.Path.Combine(dir, "cache")));
+        return PreviewStatus();
+    }
+
+    /// <summary>How the newest preview is doing.</summary>
+    [HttpGet("Preview")]
+    public ActionResult PreviewStatus()
+    {
+        var job = _queue.CurrentPreview;
+        return job is null
+            ? Ok(new { State = "None" })
+            : Ok(new
+            {
+                State = job.State.ToString(),
+                job.Stage,
+                job.Progress,
+                job.Message,
+                job.Name,
+                WaitingFor = job.State == DubJobState.Queued ? _queue.RunningDub?.Name : null
+            });
+    }
+
+    /// <summary>Stops the newest preview.</summary>
+    [HttpDelete("Preview")]
+    public ActionResult CancelPreview()
+    {
+        _queue.CurrentPreview?.Cancel.Cancel();
+        return Ok();
+    }
+
+    /// <summary>The newest preview's audio.</summary>
+    [HttpGet("Preview/Audio")]
+    public ActionResult PreviewAudio()
+    {
+        var job = _queue.CurrentPreview;
+        if (job?.Preview is null || job.State != DubJobState.Done || !System.IO.File.Exists(job.Preview.OutputPath))
+        {
+            return NotFound();
+        }
+
+        Response.Headers["Cache-Control"] = "no-store";
+        return PhysicalFile(job.Preview.OutputPath, "audio/mp4");
+    }
 
     /// <summary>Checks a Speaches server from the settings page: reachable, and are the models downloaded?</summary>
     [HttpPost("Speaches/Test")]
@@ -377,6 +462,7 @@ public class JellyDubController : ControllerBase
         {
             Id = i.Id,
             Label = label,
+            Seconds = i.RunTimeTicks is long t ? (int)TimeSpan.FromTicks(t).TotalSeconds : 0,
             Kind = i.GetBaseItemKind().ToString(),
             Dubbed = DubEligibility.IsDubbable(i) && DubEligibility.AlreadyDubbed(i),
             State = job?.State.ToString()
@@ -412,6 +498,22 @@ public class JellyDubController : ControllerBase
             // in use; the job will skip as already dubbed
         }
     }
+}
+
+/// <summary>Body of a preview request.</summary>
+public sealed class PreviewBody
+{
+    /// <summary>Gets or sets the episode or movie.</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>Gets or sets where to start.</summary>
+    public double StartSeconds { get; set; }
+
+    /// <summary>Gets or sets how much to dub.</summary>
+    public double Seconds { get; set; } = 30;
+
+    /// <summary>Gets or sets the settings to try (all of them, as the settings page would save them).</summary>
+    public PluginConfiguration? Settings { get; set; }
 }
 
 /// <summary>Body of the Speaches connection test (the key is never put in the URL).</summary>

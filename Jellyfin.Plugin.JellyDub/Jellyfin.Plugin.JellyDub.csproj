@@ -26,6 +26,8 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <None Remove="Configuration\tuning.json" />
+    <EmbeddedResource Include="Configuration\tuning.json" />
     <None Remove="Worker\jellydub.py" />
     <EmbeddedResource Include="Worker\jellydub.py" />
     <None Remove="Worker\voicebox.py" />

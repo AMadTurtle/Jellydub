@@ -86,6 +86,16 @@ public class DubWorkerService : BackgroundService
             return;
         }
 
+        if (job.Preview is not null)
+        {
+            job.State = DubJobState.Running;
+            using var both = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, job.Cancel.Token);
+            var (made, why) = await _runner.RunAsync(item, job, both.Token).ConfigureAwait(false);
+            job.Progress = made ? 100 : job.Progress;
+            Finish(job, made ? DubJobState.Done : DubJobState.Failed, made ? "Ready" : why);
+            return;
+        }
+
         // Re-check at run time: things may have changed since it was queued.
         if (DubEligibility.AlreadyDubbed(item))
         {

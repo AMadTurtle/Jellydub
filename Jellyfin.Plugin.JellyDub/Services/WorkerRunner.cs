@@ -27,7 +27,8 @@ public class WorkerRunner
     public async Task<(bool Ok, string Error)> RunAsync(BaseItem item, DubJob job, CancellationToken ct)
     {
         var plugin = Plugin.Instance!;
-        var c = plugin.Configuration;
+        var preview = job.Preview;
+        var c = preview?.Settings ?? plugin.Configuration;
 
         var psi = new ProcessStartInfo
         {
@@ -51,10 +52,20 @@ public class WorkerRunner
         }
 
         var a = psi.ArgumentList;
+
+        // name=value, so a negative number can't be mistaken for an option.
+        void Num(string name, double value) => a.Add(name + "=" + value.ToString("0.####", CultureInfo.InvariantCulture));
+
         a.Add(plugin.WorkerScriptPath);
         a.Add("--input"); a.Add(item.Path);
-        a.Add("--output"); a.Add(DubEligibility.AudioPath(item));
-        if (c.WriteSubtitles)
+        a.Add("--output"); a.Add(preview?.OutputPath ?? DubEligibility.AudioPath(item));
+        if (preview is not null)
+        {
+            Num("--clip-start", preview.StartSeconds);
+            Num("--clip-seconds", preview.Seconds);
+            a.Add("--cache-dir"); a.Add(preview.CacheDirectory);
+        }
+        else if (c.WriteSubtitles)
         {
             a.Add("--srt"); a.Add(DubEligibility.SubtitlePath(item));
         }
@@ -149,15 +160,30 @@ public class WorkerRunner
             a.Add("--voice-python"); a.Add(c.VoicePythonPath);
         }
 
-        a.Add("--expressiveness"); a.Add(c.Expressiveness.ToString(CultureInfo.InvariantCulture));
-        a.Add("--cfg-weight"); a.Add(c.AccentControl.ToString(CultureInfo.InvariantCulture));
+        // The dials (see tuning.json).
+        Num("--dub-gain-db", c.DubVolume);
+        Num("--bg-trim-db", c.MusicVolume);
+        Num("--duck", c.MusicDip);
+        Num("--room", c.RoomTone);
+        Num("--expressiveness", c.Expressiveness);
+        Num("--emphasis-amount", c.EmphasisAmount);
+        Num("--variation", c.VoiceVariation);
+        Num("--cfg-weight", c.AccentControl);
+        Num("--pace", c.VoicePace);
+        Num("--max-speedup", c.MaxSpeedup);
+        Num("--offset-ms", c.VoiceTiming);
+        Num("--rewrite-freedom", c.RewriteFreedom);
+        Num("--chars-per-second", c.LineLength);
+        Num("--cast-merge", -c.CastSplit);
+        Num("--max-speakers", c.MaxCharacters);
+        Num("--ref-seconds", c.ReferenceSeconds);
+        a.Add("--bitrate"); a.Add(c.AudioBitrate.ToString(CultureInfo.InvariantCulture) + "k");
         if (!c.BlendVoices)
         {
             a.Add("--no-blend");
         }
 
         a.Add("--separate"); a.Add(c.SeparateVocals ? "demucs" : "none");
-        a.Add("--max-speedup"); a.Add(c.MaxSpeedup.ToString(CultureInfo.InvariantCulture));
         a.Add("--track-title"); a.Add(c.TrackTitle);
         if (!string.IsNullOrWhiteSpace(c.WorkDirectory))
         {
@@ -169,7 +195,7 @@ public class WorkerRunner
             a.Add("--model-dir"); a.Add(c.ModelDirectory);
         }
 
-        _logger.LogInformation("JellyDub: dubbing {Name} ({Path})", item.Name, item.Path);
+        _logger.LogInformation("JellyDub: {What} {Name} ({Path})", preview is null ? "dubbing" : "previewing", item.Name, item.Path);
 
         using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var errorTail = new Queue<string>();

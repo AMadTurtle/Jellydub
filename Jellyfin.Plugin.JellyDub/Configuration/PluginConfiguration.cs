@@ -134,6 +134,50 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets pronunciation notes, one "term = how to say it" per line. A /phonemes/ value works with Kokoro.</summary>
     public string Pronunciations { get; set; } = string.Empty;
 
+    // ---- Dials (ranges, labels and presets are in tuning.json; tools/check.py keeps the defaults in step) ----
+
+    /// <summary>Gets or sets the dub voices' level in the mix, in dB.</summary>
+    public double DubVolume { get; set; } = 0;
+
+    /// <summary>Gets or sets a change to the original soundtrack's level, in dB.</summary>
+    public double MusicVolume { get; set; } = 0;
+
+    /// <summary>Gets or sets how much the soundtrack dips while someone speaks (0 to 1).</summary>
+    public double MusicDip { get; set; } = 0;
+
+    /// <summary>Gets or sets how much room sound the voices get (0 to 1). Off when BlendVoices is false.</summary>
+    public double RoomTone { get; set; } = 0.5;
+
+    /// <summary>Gets or sets how closely the original stress and pauses are followed (0 to 1). Off when MatchEmphasis is false.</summary>
+    public double EmphasisAmount { get; set; } = 0.5;
+
+    /// <summary>Gets or sets how much Chatterbox varies its delivery.</summary>
+    public double VoiceVariation { get; set; } = 0.8;
+
+    /// <summary>Gets or sets the base speaking speed.</summary>
+    public double VoicePace { get; set; } = 1;
+
+    /// <summary>Gets or sets a shift for every dubbed line, in milliseconds (negative = earlier).</summary>
+    public int VoiceTiming { get; set; } = 0;
+
+    /// <summary>Gets or sets how freely the language model rewrites lines (0 to 1).</summary>
+    public double RewriteFreedom { get; set; } = 0.3;
+
+    /// <summary>Gets or sets how long rewritten lines may be, in characters per second.</summary>
+    public int LineLength { get; set; } = 17;
+
+    /// <summary>Gets or sets how readily voices are split into separate characters (-0.1 merges more, 0.1 splits more).</summary>
+    public double CastSplit { get; set; } = 0;
+
+    /// <summary>Gets or sets the most characters per episode.</summary>
+    public int MaxCharacters { get; set; } = 10;
+
+    /// <summary>Gets or sets the seconds of original dialogue used to clone each character.</summary>
+    public int ReferenceSeconds { get; set; } = 10;
+
+    /// <summary>Gets or sets the dub track's bitrate in kbps.</summary>
+    public int AudioBitrate { get; set; } = 160;
+
     // ---- Web integration ----
 
     /// <summary>Gets or sets a value indicating whether admins get a Dub button on item pages (needs the File Transformation plugin).</summary>

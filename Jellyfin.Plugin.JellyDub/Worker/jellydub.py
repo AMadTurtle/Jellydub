@@ -26,6 +26,7 @@ from __future__ import annotations
 __version__ = "2.1"   # keep in step with AssemblyVersion in the .csproj
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -502,10 +503,10 @@ class Llm:
         if not self.model:
             raise RuntimeError("The script rewrite is on but no language model name is set (JellyDub settings → Script)")
 
-    def chat(self, system, user, timeout=600):
+    def chat(self, system, user, timeout=600, temperature=0.3):
         import urllib.error
         import urllib.request
-        body = json.dumps({"model": self.model, "temperature": 0.3, "stream": False,
+        body = json.dumps({"model": self.model, "temperature": temperature, "stream": False,
                            "messages": [{"role": "system", "content": system},
                                         {"role": "user", "content": user}]}).encode()
         req = urllib.request.Request(self.url, data=body, method="POST")
@@ -560,7 +561,13 @@ def adapt_script(segs, args, progress, brief=None):
                                               "Drop Japanese honorifics (-san, -kun, -chan, -sama) and use natural English address."))
     if brief:
         system += "\n\n" + brief_text(brief)
-    budget = lambda s: max(12, int((s.end - s.start) * 17))
+    free = max(0.0, min(1.0, args.rewrite_freedom))
+    if free <= 0.15:
+        system += "\n- Stay as close to the subtitle's wording as natural speech allows; only fix what sounds wrong aloud."
+    elif free >= 0.6:
+        system += "\n- Adapt freely: rework idioms, jokes and sentence order so the line lands for an English audience, but never change what happens."
+    temp = round(0.1 + 0.67 * free, 2)              # 0.3 at the default freedom
+    budget = lambda s: max(12, int((s.end - s.start) * args.chars_per_second))
     batch, ctx = 20, 3
     changed = failed = 0
     bad_batches = batches = 0
@@ -576,7 +583,7 @@ def adapt_script(segs, args, progress, brief=None):
         result = {}
         for attempt in (1, 2):
             try:
-                result = _parse_llm_lines(llm.chat(system, user))
+                result = _parse_llm_lines(llm.chat(system, user, temperature=temp))
                 break
             except RuntimeError:
                 raise                                         # can't reach it / HTTP error: stop, say so
@@ -591,7 +598,7 @@ def adapt_script(segs, args, progress, brief=None):
             u2 = "These lines are too long for their time. Shorten each, keeping the meaning:\n" + json.dumps(
                 [{"id": i, "max": budget(chunk[i - 1]), "text": result[i]} for i in long_ids], ensure_ascii=False)
             try:
-                result.update({k: v for k, v in _parse_llm_lines(llm.chat(system, u2)).items() if k in long_ids and v})
+                result.update({k: v for k, v in _parse_llm_lines(llm.chat(system, u2, temperature=temp)).items() if k in long_ids and v})
             except RuntimeError:
                 raise
             except Exception:
@@ -883,7 +890,7 @@ def cast_speakers(segs, voice_src, clips, durs, work, args, progress, vbox):
             got += len(clip) / SR
         if parts:
             path = os.path.join(cast_dir, f"ref_{spk}.wav")
-            write_wav(path, np.concatenate(parts)[: int(12 * SR)])
+            write_wav(path, np.concatenate(parts)[: int((args.ref_seconds + 2) * SR)])
             refs[spk] = path
     summary = ", ".join(f"{k}: {sum(1 for s in segs if s.speaker == k)} lines"
                         for k in sorted(refs, key=lambda x: int(x[3:]) if x[3:].isdigit() else 99))
@@ -1095,9 +1102,10 @@ def f0_track(x, sr=SR, hop=0.04):
     return np.where(voiced, sr / np.maximum(lag, 1), 0.0)
 
 
-def analyze_delivery(clip, hop=0.04):
+def analyze_delivery(clip, hop=0.04, amount=0.5):
     """Where in a line the actor leaned on something (louder and higher) and where they paused.
-    Positions run 0..1 across the spoken part of the clip."""
+    Positions run 0..1 across the spoken part of the clip. A higher amount picks up subtler stress."""
+    need = max(0.5, 3.0 * (1.0 - amount))
     out = {"peaks": [], "pauses": []}
     n = int(hop * SR)
     k = len(clip) // n
@@ -1126,7 +1134,7 @@ def analyze_delivery(clip, hop=0.04):
     score = (sm - ref) / 4.0 + np.clip(st, 0, 8) / 2.5
     peaks = []
     for j in np.argsort(-score):
-        if score[j] < 1.5:
+        if score[j] < need:
             break
         if first < j < last and all(abs(j - p) * hop >= 0.3 for p, _ in peaks):
             peaks.append((int(j), float(score[j])))
@@ -1200,7 +1208,7 @@ def plan_line(seg, d, args):
     elif audio and d["peaks"]:
         r, s = max(d["peaks"], key=lambda t: t[1])
         i = nearest_content(words, word_at(words, r))
-        if i is not None and s >= 2.0:
+        if i is not None and s >= max(1.0, 4.0 * (1.0 - args.emphasis_amount)):
             plan["stress"][i] = 1
 
     if seg.pause_after is not None:
@@ -1423,7 +1431,7 @@ class ChatterboxTTS:
             voice = seg.speaker
         self.vbox.call(cmd="synth", voice=voice, text=text, out=out_path,
                        exaggeration=ctx.get("exaggeration", 0.5),
-                       cfg_weight=self.args.cfg_weight, temperature=0.8)
+                       cfg_weight=self.args.cfg_weight, temperature=self.args.variation)
 
 
 class SpeachesTTS:
@@ -1474,7 +1482,7 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
         try:
             spoken = render_spoken(seg, plans[i], getattr(tts, "emphasis", "none"), pron)
             tts.synth(spoken, raw, seg, ctx)
-            audio = decode_mono(raw)
+            audio = decode_mono(raw, speed=args.pace)
         except Exception as e:
             log(f"TTS failed for line {i} ({seg.text!r}): {e}")
             failed += 1
@@ -1497,7 +1505,7 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
         dur = len(audio) / SR
         if dur > room:
             speed = min(dur / room, args.max_speedup)
-            audio = decode_mono(raw, speed=speed)
+            audio = decode_mono(raw, speed=speed * args.pace)
             nz = np.flatnonzero(np.abs(audio) > 0.01)
             if len(nz):
                 audio = audio[max(0, nz[0] - 480): nz[-1] + 480]
@@ -1520,8 +1528,8 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
             if peak > 0.98:
                 audio *= 0.98 / peak
 
-        start = int(seg.start * SR)
-        end = min(len(track), start + len(audio))
+        start = int(max(0.0, seg.start + args.offset_ms / 1000.0) * SR)
+        end = max(start, min(len(track), start + len(audio)))
         track[start:end] += audio[: end - start]
         progress.update((i + 1) / len(segs))
 
@@ -1542,10 +1550,20 @@ def build_dub_track(segs, tts, total_sec, work, args, progress, emotion, line_cl
 def final_mix(background, dub_wav, out_path, args, separated):
     """Mix the dub over the background and encode the sidecar."""
     bg_gain = args.bg_gain_db if args.bg_gain_db is not None else (0.0 if separated else -4.0)
+    bg_gain += args.bg_trim_db
+    room = 0.0 if args.no_blend else max(0.0, min(1.0, args.room))
+    duck = max(0.0, min(1.0, args.duck))
     # TTS is bone-dry studio audio; a touch of low-cut and short room reflections helps it sit
     # in the scene instead of sounding pasted on top.
-    blend = "" if args.no_blend else "highpass=f=80,aecho=1.0:1.0:17|29:0.09|0.05,"
-    if separated:
+    blend = f"highpass=f=80,aecho=1.0:1.0:17|29:{0.18 * room:.3f}|{0.10 * room:.3f}," if room > 0.01 else ""
+    if separated and duck > 0.01:
+        # Clean soundtrack, but the listener wants it to dip while someone talks.
+        fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,asplit=2[d][sc];"
+              f"[0:a]aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
+              f"[bg0][sc]sidechaincompress=threshold=0.03:ratio={1 + 7 * duck:.2f}:attack=40:release=500:"
+              f"makeup=1[bg];"
+              f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
+    elif separated:
         fc = (f"[0:a]aformat=channel_layouts=stereo,volume={bg_gain}dB[bg];"
               f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB[d];"
               f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
@@ -1553,7 +1571,7 @@ def final_mix(background, dub_wav, out_path, args, separated):
         # No separation: the original voices are still there, so duck them whenever the dub speaks.
         fc = (f"[1:a]{blend}aformat=channel_layouts=stereo,volume={args.dub_gain_db}dB,asplit=2[d][sc];"
               f"[0:a]aformat=channel_layouts=stereo,volume={bg_gain}dB[bg0];"
-              f"[bg0][sc]sidechaincompress=threshold=0.015:ratio=12:attack=15:release=350:"
+              f"[bg0][sc]sidechaincompress=threshold=0.015:ratio={12 + 8 * duck:.2f}:attack=15:release=350:"
               f"makeup=1[bg];"
               f"[bg][d]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[out]")
 
@@ -1567,6 +1585,78 @@ def final_mix(background, dub_wav, out_path, args, separated):
          "-metadata:s:a:0", f"title={args.track_title}",
          tmp_out])
     os.replace(tmp_out, out_path)  # atomic: Jellyfin never sees a half-written file
+
+
+# --------------------------------------------------------------------------- preview cache
+
+class Cache:
+    """Results of the slow steps (audio extraction, voice removal, script, direction) for previews, so moving a
+    slider only redoes the voices and the mix. Off unless --cache-dir is given."""
+    KEEP = 3                                       # scenes
+
+    def __init__(self, args, stream):
+        self.dir = None
+        if not args.cache_dir:
+            return
+        st = os.stat(args.input)
+        self.scene = self._key(os.path.abspath(args.input), st.st_size, st.st_mtime_ns, stream, args.clip_start,
+                               args.clip_seconds, args.separate, args.demucs_model)
+        self.dir = os.path.join(args.cache_dir, self.scene)
+        os.makedirs(self.dir, exist_ok=True)
+        os.utime(self.dir)
+        others = sorted((e for e in os.scandir(args.cache_dir) if e.is_dir()), key=lambda e: -e.stat().st_mtime)
+        for e in others[self.KEEP:]:
+            shutil.rmtree(e.path, ignore_errors=True)
+
+    @staticmethod
+    def _key(*parts):
+        return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+    def script_key(self, a):
+        return self._key(a.asr, a.whisper_model, a.speaches_url, a.speaches_stt_model, a.source_lang, a.script_from, a.subs,
+                         a.keep_honorifics, a.llm_rewrite, a.llm_direct, a.llm_url, a.llm_model, a.chars_per_second,
+                         a.rewrite_freedom)
+
+    def audio(self, name):
+        """Path of a cached wav, or None."""
+        path = self.dir and os.path.join(self.dir, name)
+        return path if path and os.path.isfile(path) else None
+
+    def keep_audio(self, name, src):
+        if not self.dir:
+            return src
+        dst = os.path.join(self.dir, name)
+        shutil.copyfile(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+        return dst
+
+    def load(self, name):
+        path = self.audio(name + ".json")
+        if not path:
+            return None
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def save(self, name, data):
+        if self.dir:
+            path = os.path.join(self.dir, name + ".json")
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(path + ".tmp", path)
+
+
+def crop_segments(segs, start, seconds):
+    """Lines that fall inside a preview clip, re-timed to it."""
+    out = []
+    for s in segs:
+        a, b = max(0.0, s.start - start), min(seconds, s.end - start)
+        if b - a >= 0.3 and s.start >= start - 0.5:
+            s.start, s.end = a, b
+            out.append(s)
+    return out
 
 
 # --------------------------------------------------------------------------- main
@@ -1639,7 +1729,17 @@ def main(argv=None):
                    help="0 = flat and even, 1 = follow the original acting as hard as possible")
     p.add_argument("--cfg-weight", type=float, default=0.3,
                    help="chatterbox: lower = less Japanese accent carried over, slower pacing")
+    p.add_argument("--emphasis-amount", type=float, default=0.5,
+                   help="how readily to lean on words where the original actor did (0..1)")
+    p.add_argument("--variation", type=float, default=0.8, help="chatterbox: how much delivery varies (0.4 steady .. 1.2)")
+    p.add_argument("--pace", type=float, default=1.0, help="base speaking speed for every line")
+    p.add_argument("--offset-ms", type=float, default=0.0, help="shift every dubbed line; negative = earlier")
+    p.add_argument("--chars-per-second", type=float, default=17.0, help="how long rewritten lines may be")
+    p.add_argument("--rewrite-freedom", type=float, default=0.3, help="0 = word for word .. 1 = loose adaptation")
     p.add_argument("--no-blend", action="store_true", help="don't add room tone to the dub voices")
+    p.add_argument("--room", type=float, default=0.5, help="room tone on the voices, 0 = dry .. 1")
+    p.add_argument("--duck", type=float, default=0.0, help="lower the soundtrack while someone speaks, 0..1")
+    p.add_argument("--bg-trim-db", type=float, default=0.0, help="turn the soundtrack up or down from its normal level")
     p.add_argument("--separate", default="none", choices=["none", "demucs"])
     p.add_argument("--demucs-model", default="htdemucs")
     p.add_argument("--max-speedup", type=float, default=1.35)
@@ -1649,6 +1749,10 @@ def main(argv=None):
     p.add_argument("--track-title", default="English (AI Dub)")
     p.add_argument("--work-dir", default="", help="scratch directory (default: system temp)")
     p.add_argument("--keep-work", action="store_true")
+    p.add_argument("--clip-start", type=float, default=0.0, help="preview: start here (seconds)")
+    p.add_argument("--clip-seconds", type=float, default=0.0, help="preview: dub only this many seconds")
+    p.add_argument("--cache-dir", default="", help="preview: keep the slow steps here, so the next preview of the "
+                                                   "same scene only redoes what the settings changed")
     args = p.parse_args(argv)
     log(f"JellyDub worker {__version__}")
     if (args.asr == "speaches" or args.tts == "speaches") and not args.speaches_url:
@@ -1658,6 +1762,10 @@ def main(argv=None):
         log(f"input not found: {args.input}")
         return 2
 
+    for name, lo, hi in (("pace", 0.5, 2.0), ("max_speedup", 1.0, 3.0), ("variation", 0.05, 2.0), ("chars_per_second", 5, 40),
+                         ("ref_seconds", 2, 30), ("max_speakers", 1, 50), ("emphasis_amount", 0, 1), ("offset_ms", -5000, 5000)):
+        setattr(args, name, max(lo, min(hi, getattr(args, name))))
+    args.match_emphasis = args.match_emphasis and args.emphasis_amount > 0.01
     if args.subs:
         args.script_from = "subtitles"
     if (args.llm_rewrite or args.llm_direct) and not (args.llm_url and args.llm_model):
@@ -1686,9 +1794,15 @@ def main(argv=None):
         src_langs = {"ja": ["jpn", "ja"], "ko": ["kor", "ko"], "zh": ["chi", "zho", "zh"]}
         idx, lang = pick_audio_stream(args.input, src_langs.get(args.source_lang, [args.source_lang]))
         log(f"Using audio stream a:{idx} (language={lang})")
-        orig_wav = os.path.join(work, "orig.wav")
-        run([FFMPEG, "-v", "error", "-y", "-i", args.input, "-map", f"0:a:{idx}",
-             "-ac", "2", "-ar", str(SR), "-c:a", "pcm_s16le", orig_wav])
+        cache = Cache(args, idx)
+        clip = args.clip_seconds > 0
+        orig_wav = cache.audio("orig.wav")
+        if not orig_wav:
+            orig_wav = os.path.join(work, "orig.wav")
+            seek = ["-ss", f"{max(0.0, args.clip_start):.3f}", "-t", f"{args.clip_seconds:.3f}"] if clip else []
+            run([FFMPEG, "-v", "error", "-y", *seek, "-i", args.input, "-map", f"0:a:{idx}",
+                 "-ac", "2", "-ar", str(SR), "-c:a", "pcm_s16le", orig_wav])
+            orig_wav = cache.keep_audio("orig.wav", orig_wav)
         duration = media_duration(orig_wav)
 
         background = orig_wav
@@ -1696,7 +1810,11 @@ def main(argv=None):
         vocals_path = None
         if args.separate == "demucs":
             progress.stage("separate")
-            background, vocals_path = separate(orig_wav, work, args)
+            background, vocals_path = cache.audio("background.wav"), cache.audio("vocals.wav")
+            if not (background and vocals_path):
+                background, vocals_path = separate(orig_wav, work, args)
+                background = cache.keep_audio("background.wav", background)
+                vocals_path = cache.keep_audio("vocals.wav", vocals_path)
             separated = True
         elif args.tts in ("chatterbox", "xtts") and not args.no_voice_clone:
             log("WARNING: cloning voices from audio that still has music and effects in it. "
@@ -1705,12 +1823,21 @@ def main(argv=None):
         voice_src = decode_mono(vocals_path or orig_wav)
 
         # 2. transcribe + translate --------------------------------------------
-        segs = None
+        segs, brief = None, None
+        script_key = cache.script_key(args) if cache.dir and not args.segments_json else ""
+        cached = cache.load("script-" + script_key) if script_key else None
         if args.segments_json:
             segs = load_segments(args.segments_json)
+        elif cached:
+            log("Reusing the script from the last preview of this scene")
+            segs, brief = [Segment(**d) for d in cached["segs"]], cached["brief"]
         elif args.script_from != "whisper":
             progress.stage("subtitles")
             segs = find_subtitle_segments(args.input, work, args.keep_honorifics, args.subs)
+            if clip and segs:
+                segs = crop_segments(segs, args.clip_start, args.clip_seconds)
+                if not segs:
+                    raise RuntimeError("nobody speaks in this part of the episode; pick another spot")
             if not segs:
                 if args.script_from == "subtitles":
                     raise RuntimeError("no usable English subtitles found (looked for a sidecar file and text tracks "
@@ -1729,17 +1856,20 @@ def main(argv=None):
             else:
                 segs = transcribe(asr_wav, args, progress, duration)
         segs = clean_segments(segs)
-        brief = None
-        if (args.llm_rewrite or args.llm_direct) and segs:
-            brief = build_brief(segs, args)
-        if args.llm_rewrite and not args.segments_json and segs:
-            progress.stage("rewrite")
-            segs = adapt_script(segs, args, progress, brief)
+        if not cached:
+            if (args.llm_rewrite or args.llm_direct) and segs:
+                brief = build_brief(segs, args)
+            if args.llm_rewrite and not args.segments_json and segs:
+                progress.stage("rewrite")
+                segs = adapt_script(segs, args, progress, brief)
+            if script_key and segs:
+                cache.save("script-" + script_key, {"segs": [asdict(s) for s in segs], "brief": brief})
         if args.srt:
             os.makedirs(os.path.dirname(os.path.abspath(args.srt)), exist_ok=True)
             write_srt(args.srt, segs)
         if not segs:
-            raise RuntimeError("no speech found; nothing to dub")
+            raise RuntimeError("nobody speaks in this part of the episode; pick another spot" if clip
+                               else "no speech found; nothing to dub")
 
         # 3. cast: who says what ------------------------------------------------
         progress.stage("cast")
@@ -1765,7 +1895,15 @@ def main(argv=None):
             refs = cast_speakers(segs, voice_src, clips, durs, work, args, progress, vbox)
         if args.llm_direct:
             progress.stage("direct")
-            direct_script(segs, args, progress, brief)
+            dkey = "direct-" + cache._key(script_key, [s.speaker for s in segs]) if script_key else ""
+            directed = cache.load(dkey) if dkey else None
+            if directed and len(directed) == len(segs):
+                for s, d in zip(segs, directed):
+                    s.style, s.stress = d["style"], d["stress"]
+            else:
+                direct_script(segs, args, progress, brief)
+                if dkey:
+                    cache.save(dkey, [{"style": s.style, "stress": s.stress} for s in segs])
 
         # 4. emotion, emphasis + speech ------------------------------------------
         emotion = apply_emotion(segs, voice_src, args)
@@ -1775,7 +1913,7 @@ def main(argv=None):
             d = None
             if args.match_emphasis:
                 clip = voice_src[int(max(0, s.start) * SR):int(min(total_s, s.end) * SR)]
-                d = analyze_delivery(clip)
+                d = analyze_delivery(clip, amount=args.emphasis_amount)
             plans.append(plan_line(s, d, args))
         pron_text = os.environ.get("JELLYDUB_PRONUNCIATIONS", "")
         if args.pronounce and os.path.isfile(args.pronounce):

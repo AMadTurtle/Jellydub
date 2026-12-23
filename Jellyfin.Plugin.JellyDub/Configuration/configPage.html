@@ -7,253 +7,278 @@
 <body>
 <div id="JellyDubConfigPage" data-role="page" class="page type-interior pluginConfigurationPage"
      data-require="emby-input,emby-button,emby-select,emby-checkbox,emby-textarea">
+    <style>
+        #JellyDubConfigPage details.jdSec { border-top: 1px solid rgba(128,128,128,.3); padding: .2em 0; }
+        #JellyDubConfigPage details.jdSec > summary { cursor: pointer; padding: .8em 0; font-size: 1.17em; font-weight: 500; }
+        #JellyDubConfigPage details.jdSec > .jdBody { padding: 0 0 1em; }
+        #JellyDubConfigPage .jdGroup { margin: 1.6em 0 .4em; font-size: 1.05em; font-weight: 600; }
+        #JellyDubConfigPage .jdSlider { margin: 0 0 1.5em; }
+        #JellyDubConfigPage .jdSlider.jdIdle > :not(.jdWhy) { opacity: .5; }
+        #JellyDubConfigPage .jdTop { display: flex; align-items: center; gap: .6em; }
+        #JellyDubConfigPage .jdTop label { flex: 1; min-width: 0; }
+        #JellyDubConfigPage .jdNum { width: 5em; padding: .35em .4em; text-align: right; font: inherit; color: inherit;
+            background: rgba(128,128,128,.18); border: 1px solid rgba(128,128,128,.35); border-radius: .25em; }
+        #JellyDubConfigPage .jdUnit { opacity: .75; font-size: .9em; }
+        #JellyDubConfigPage .jdReset { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: .4em .5em;
+            border-radius: .25em; text-decoration: underline; }
+        #JellyDubConfigPage .jdReset[disabled] { visibility: hidden; }
+        #JellyDubConfigPage input[type=range].jdRange { width: 100%; height: 2.2em; margin: .1em 0 0; accent-color: #00a4dc; cursor: pointer; display: block; }
+        #JellyDubConfigPage .jdEnds { display: flex; justify-content: space-between; gap: 1em; font-size: .85em; opacity: .75; margin-bottom: .3em; }
+        #JellyDubConfigPage .jdPresets { display: flex; flex-wrap: wrap; gap: .5em; margin: .6em 0 .4em; }
+        #JellyDubConfigPage .jdPreset { font: inherit; color: inherit; cursor: pointer; padding: .55em 1em; border-radius: .3em;
+            background: rgba(128,128,128,.18); border: 1px solid rgba(128,128,128,.35); }
+        #JellyDubConfigPage .jdPreset[aria-pressed=true] { background: #00658a; border-color: #00a4dc; color: #fff; }
+        #JellyDubConfigPage button:focus-visible, #JellyDubConfigPage input:focus-visible, #JellyDubConfigPage summary:focus-visible { outline: 2px solid #00a4dc; outline-offset: 2px; }
+        #JellyDubConfigPage .jdTry { border: 1px solid rgba(128,128,128,.35); border-radius: .4em; padding: 1em; margin: 1em 0 1.4em; }
+        #JellyDubConfigPage .jdTry audio { width: 100%; margin: .3em 0 .6em; display: block; }
+        #JellyDubConfigPage .jdHit { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+            background: none; border: 0; border-bottom: 1px solid rgba(128,128,128,.25); padding: .7em .3em; }
+        #JellyDubConfigPage .jdErr { color: #e57373; }
+    </style>
     <div data-role="content">
         <div class="content-primary">
 
-            <h2 class="sectionTitle">JellyDub — AI dubs for anime</h2>
+            <h2 class="sectionTitle">JellyDub: AI dubs for anime</h2>
 
-            <!-- ------------------------------------------------ manual dub -->
             <div class="verticalSection">
                 <h3 class="sectionTitle">Dub something now</h3>
                 <div class="jdManualHost"><div class="fieldDescription">Loading…</div></div>
             </div>
 
             <form id="JellyDubConfigForm">
-                <!-- ------------------------------------------------ what -->
-                <h3 class="sectionTitle">What to dub</h3>
-                <div class="inputContainer">
-                    <textarea is="emby-textarea" id="Libraries" label="Anime libraries (one per line)" rows="3"></textarea>
-                    <div class="fieldDescription">Library names exactly as shown in Jellyfin. Leave empty to rely on the Anime genre.</div>
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="IncludeAnimeGenreAnywhere" />
-                    <span>Also dub anything with the "Anime" genre in other libraries</span>
-                </label>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="SkipIfEnglishAudioExists" />
-                    <span>Skip items that already have an English audio track</span>
-                </label>
+                <!-- ------------------------------------------------ sound -->
+                <h3 class="sectionTitle" style="margin-top:2em">How the dub sounds</h3>
+                <div class="fieldDescription">Pick a starting point, then move the sliders. Listen to a scene with "Hear it" before you save.</div>
+                <div class="jdPresets" role="group" aria-label="Presets"></div>
+                <div class="fieldDescription jdPresetHelp"></div>
 
-                <!-- ------------------------------------------------ when -->
-                <h3 class="sectionTitle">When</h3>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="DubOnItemAdded" />
-                    <span>Dub new episodes automatically when they're added</span>
-                </label>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="ItemAddedDelaySeconds" min="0" label="Wait after an item is added (seconds)" />
+                <div class="jdTry">
+                    <div style="font-weight:600;margin-bottom:.5em">Hear it on a real scene</div>
+                    <div class="jdTryPicked fieldDescription">No episode picked yet.</div>
+                    <input type="search" class="emby-input jdTrySearch" autocomplete="off" aria-label="Find an episode or movie to try" placeholder="Find an episode or movie" style="width:100%;margin:.5em 0" />
+                    <div class="jdTryHits"></div>
+                    <div class="jdTryWhere" hidden>
+                        <div class="jdTop"><label>Start at</label><span class="jdStartText"></span></div>
+                        <input type="range" class="jdRange jdStart" min="0" max="1440" step="5" value="180" aria-label="Start at" />
+                        <div class="jdTop"><label>Length</label><span class="jdLenText"></span></div>
+                        <input type="range" class="jdRange jdLen" min="10" max="60" step="5" value="30" aria-label="Length" />
+                    </div>
+                    <div style="display:flex;gap:.6em;align-items:center;flex-wrap:wrap;margin-top:.6em">
+                        <button is="emby-button" type="button" class="raised button-submit emby-button jdHear" disabled><span>Hear it</span></button>
+                        <button is="emby-button" type="button" class="raised emby-button jdHearStop" hidden><span>Stop</span></button>
+                        <span class="jdTryStatus fieldDescription" role="status"></span>
+                    </div>
+                    <div class="jdTakes" style="margin-top:.8em"></div>
+                    <div class="fieldDescription">The first try of a scene takes longest. After that, only what your sliders changed is redone. Voices are picked from
+                        this scene alone, so a full episode can cast characters differently.</div>
                 </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="ScheduledTaskMaxItems" min="0" label="Max items per scheduled run (0 = no limit)" />
-                    <div class="fieldDescription">The schedule itself is under Dashboard → Scheduled Tasks → JellyDub (nightly at 03:00 by default).</div>
-                </div>
+
+                <div class="jdSoundSliders"><div class="fieldDescription">Loading sliders…</div></div>
 
                 <!-- ------------------------------------------------ how -->
-                <h3 class="sectionTitle">Engine</h3>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="PythonPath" label="Python interpreter" />
-                    <div class="fieldDescription">The venv with faster-whisper and your TTS engine, e.g. /opt/jellydub/venv/bin/python</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="SourceLanguage" label="Original language (ISO code, e.g. ja)" />
-                </div>
-                <div class="selectContainer">
-                    <select is="emby-select" id="TranscribeWith" label="Transcribe and translate with">
-                        <option value="local">Whisper on this server (in JellyDub's Python environment)</option>
-                        <option value="speaches">Speaches server (set it up below)</option>
-                    </select>
-                </div>
-                <div class="selectContainer">
-                    <select is="emby-select" id="WhisperModel" label="Whisper model (local)">
-                        <option value="large-v3">large-v3 (best; ~10 GB VRAM or slow on CPU)</option>
-                        <option value="large-v2">large-v2</option>
-                        <option value="medium">medium (good balance)</option>
-                        <option value="small">small (fast, rougher)</option>
-                    </select>
-                    <div class="fieldDescription">Turbo / distil models can't translate, so they aren't offered.</div>
-                </div>
-                <div class="selectContainer">
-                    <select is="emby-select" id="Device" label="Run on">
-                        <option value="auto">Auto (GPU if available)</option>
-                        <option value="cuda">NVIDIA GPU</option>
-                        <option value="cpu">CPU</option>
-                    </select>
-                </div>
-                <div class="selectContainer">
-                    <select is="emby-select" id="TtsEngine" label="Voice engine">
-                        <option value="chatterbox">Chatterbox: clones each character + emotion (best; NVIDIA GPU)</option>
-                        <option value="kokoro">Kokoro: natural stock voices, fast, a different voice per character</option>
-                        <option value="xtts">XTTS-v2: clones each character's voice (older)</option>
-                        <option value="piper">Piper: very light, CPU-friendly, one voice</option>
-                        <option value="speaches">Speaches server: stock voices (Kokoro), a different voice per character</option>
-                    </select>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="Voice" label="Voice" />
-                    <div class="fieldDescription">Kokoro: the main character's voice, e.g. af_heart or am_michael (others are picked by pitch). Piper: full path to a .onnx voice. XTTS: fallback speaker. Chatterbox: not used.</div>
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="SeparateVocals" />
-                    <span>Remove the Japanese voices with Demucs (strongly recommended)</span>
-                </label>
-                <div class="fieldDescription">Keeps the music and effects but swaps the voices. It's also what voice matching clones from: without it, the cloned voices come out muddy. Off: the Japanese voices stay faintly under the English, like a documentary voice-over.</div>
-
-                <h3 class="sectionTitle">Voices and acting</h3>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="CastVoices" />
-                    <span>Detect who's speaking: one consistent voice per character</span>
-                </label>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="CloneVoices" />
-                    <span>Chatterbox/XTTS: clone each character's original voice</span>
-                </label>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="Expressiveness" min="0" max="1" step="0.05" label="Expressiveness (0 = flat, 1 = follow the original acting as hard as possible)" />
-                    <div class="fieldDescription">Shouted lines are delivered louder and more intensely, whispers softer. 0.6 is a good start; try 0.8 for action-heavy shows.</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="AccentControl" min="0" max="1" step="0.05" label="Chatterbox accent control (CFG weight)" />
-                    <div class="fieldDescription">Lower = less Japanese accent carried into the English voice, and slower pacing. 0.3 is a good default; 0 removes the most accent.</div>
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="BlendVoices" />
-                    <span>Blend voices into the scene (subtle room tone)</span>
-                </label>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="VoicePythonPath" label="Voice environment Python" />
-                    <div class="fieldDescription">Used for Chatterbox and speaker detection. Set up by install-ubuntu.sh at /opt/jellydub/venv-voice/bin/python</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="MaxSpeedup" min="1" max="2" step="0.05" label="Max speed-up for long lines" />
-                </div>
+                <details class="jdSec" open>
+                    <summary>Voices and speed</summary>
+                    <div class="jdBody">
+                        <div class="selectContainer">
+                            <select is="emby-select" id="TtsEngine" label="Voice engine">
+                                <option value="chatterbox">Chatterbox: clones each character, with emotion (best; NVIDIA GPU)</option>
+                                <option value="kokoro">Kokoro: natural stock voices, fast</option>
+                                <option value="xtts">XTTS-v2: clones each character (older)</option>
+                                <option value="piper">Piper: very light, one voice</option>
+                                <option value="speaches">Speaches server: stock voices</option>
+                            </select>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="Voice" label="Voice" />
+                            <div class="fieldDescription">Kokoro and Speaches: the main character's voice, e.g. af_heart or am_michael (the rest are picked by pitch). Piper: full path to a .onnx voice. XTTS: fallback speaker. Chatterbox: not used.</div>
+                        </div>
+                        <div class="selectContainer">
+                            <select is="emby-select" id="WhisperModel" label="Whisper model (understands the Japanese)">
+                                <option value="large-v3">large-v3 (best, slowest)</option>
+                                <option value="large-v2">large-v2</option>
+                                <option value="medium">medium (good balance)</option>
+                                <option value="small">small (fast, rougher)</option>
+                            </select>
+                            <div class="fieldDescription">A model that isn't downloaded yet is fetched on first use.</div>
+                        </div>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="SeparateVocals" />
+                            <span>Remove the Japanese voices (strongly recommended)</span>
+                        </label>
+                        <div class="fieldDescription" style="margin-bottom:1em">Keeps the music and effects. It's also what cloning listens to: without it, cloned voices come out muddy. Off: the Japanese stays faintly under the English.</div>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="CastVoices" />
+                            <span>Detect who's speaking, so each character keeps one voice</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="CloneVoices" />
+                            <span>Clone each character's original voice (Chatterbox and XTTS)</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="EmphasisCaps" />
+                            <span>Write stressed words in capitals for Chatterbox and XTTS (experimental)</span>
+                        </label>
+                        <div class="jdSliders" data-group="cast"></div>
+                    </div>
+                </details>
 
                 <!-- ------------------------------------------------ script -->
-                <h3 class="sectionTitle">Script: getting the meaning across</h3>
-                <div class="fieldDescription" style="margin-bottom:1em">
-                    Existing English subtitles are usually a better script than Whisper's translation, and a language model can
-                    rewrite each line as natural spoken English that fits the time on screen.
-                </div>
-                <div class="selectContainer">
-                    <select is="emby-select" id="ScriptFrom" label="English script from">
-                        <option value="whisper">Whisper's translation of the audio</option>
-                        <option value="subtitles">English subtitles only (fails if there are none)</option>
-                        <option value="auto">English subtitles if found, otherwise Whisper</option>
-                    </select>
-                    <div class="fieldDescription">Looks for a sidecar .srt/.ass next to the video, then text tracks inside it. Signs, songs and sound descriptions are skipped.</div>
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="KeepHonorifics" />
-                    <span>Keep Japanese honorifics (-san, -kun, -sama)</span>
-                </label>
-                <div class="selectContainer">
-                    <select is="emby-select" id="LlmBackend" label="Rewrite lines with a language model">
-                        <option value="off">Off</option>
-                        <option value="ollama">Ollama (on this server or another)</option>
-                        <option value="speaches">Speaches (it forwards to Ollama)</option>
-                        <option value="custom">Other OpenAI-compatible server</option>
-                    </select>
-                    <div class="fieldDescription">Install Ollama with <code>sudo ./install-ubuntu.sh --with-ollama</code>.</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="LlmUrl" label="Server address (Ollama and other servers)" placeholder="http://127.0.0.1:11434" />
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="LlmModel" label="Model" />
-                    <div class="fieldDescription">qwen2.5:7b-instruct fits in 8 GB of video memory. Bigger models rewrite better but are slower.</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="password" id="LlmApiKey" label="API key (other servers only, if needed)" autocomplete="off" />
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="RewriteLines" />
-                    <span>Rewrite each line as natural spoken English</span>
-                </label>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="EmphasizeWords" />
-                    <span>Let the model direct each line: how to act it and which words to stress</span>
-                </label>
-                <button is="emby-button" type="button" class="raised emby-button jdTestLlm"><span>Test model</span></button>
-                <span class="jdLlmResult fieldDescription" style="margin-left:1em"></span>
-
-                <h3 class="sectionTitle">Emphasis and pronunciation</h3>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="MatchEmphasis" />
-                    <span>Copy the original actor's stress and pauses onto the English words</span>
-                </label>
-                <div class="fieldDescription" style="margin-bottom:1em">
-                    Measures where each line got louder, higher or paused, and leans on the English word at the same point.
-                    It is a rough match, since word order differs between Japanese and English. When the model also picked
-                    words to stress, the ones the actor leaned on too get extra weight. Stress marks work with Kokoro.
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="EmphasisCaps" />
-                    <span>Write stressed words in capitals for Chatterbox and XTTS (experimental)</span>
-                </label>
-                <div class="inputContainer">
-                    <textarea is="emby-textarea" id="Pronunciations" label="How to say names and terms (one per line: term = how to say it)" rows="5"></textarea>
-                    <div class="fieldDescription">
-                        Example: <code>Kamehameha = kah-meh-hah-meh-hah</code>. With Kokoro you can also give phonemes between slashes:
-                        <code>Tanaka = /tɑːnɑːkɑː/</code>. The model also suggests how to say names it finds; your lines win.
+                <details class="jdSec">
+                    <summary>Script and names</summary>
+                    <div class="jdBody">
+                        <div class="selectContainer">
+                            <select is="emby-select" id="ScriptFrom" label="English script from">
+                                <option value="auto">English subtitles if found, otherwise Whisper</option>
+                                <option value="whisper">Whisper's translation of the audio</option>
+                                <option value="subtitles">English subtitles only (fails if there are none)</option>
+                            </select>
+                            <div class="fieldDescription">Looks for an .srt or .ass next to the video, then text tracks inside it. Signs, songs and sound descriptions are skipped.</div>
+                        </div>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="KeepHonorifics" />
+                            <span>Keep Japanese honorifics (-san, -kun, -sama)</span>
+                        </label>
+                        <div class="selectContainer">
+                            <select is="emby-select" id="LlmBackend" label="Language model">
+                                <option value="off">Off</option>
+                                <option value="ollama">Ollama</option>
+                                <option value="speaches">Speaches (it forwards to Ollama)</option>
+                                <option value="custom">Other OpenAI-compatible server</option>
+                            </select>
+                            <div class="fieldDescription">Rewrites lines as natural speech and directs the acting. To install one, run <code>sudo jellydub setup</code> on the server.</div>
+                        </div>
+                        <div class="jdLlmOnly">
+                            <label class="checkboxContainer">
+                                <input is="emby-checkbox" type="checkbox" id="RewriteLines" />
+                                <span>Rewrite each line as natural spoken English</span>
+                            </label>
+                            <label class="checkboxContainer">
+                                <input is="emby-checkbox" type="checkbox" id="EmphasizeWords" />
+                                <span>Direct each line: how to act it and which words to stress</span>
+                            </label>
+                            <div class="inputContainer">
+                                <input is="emby-input" type="text" id="LlmModel" label="Model" />
+                                <div class="fieldDescription">Bigger models write better and run slower. qwen2.5:7b-instruct fits in 8 GB of video memory.</div>
+                            </div>
+                            <div class="inputContainer">
+                                <input is="emby-input" type="text" id="LlmUrl" label="Server address" placeholder="http://127.0.0.1:11434" />
+                                <div class="fieldDescription">Leave empty for Ollama on this server. Not used with Speaches.</div>
+                            </div>
+                            <div class="inputContainer">
+                                <input is="emby-input" type="password" id="LlmApiKey" label="API key (other servers only, if needed)" autocomplete="off" />
+                            </div>
+                            <button is="emby-button" type="button" class="raised emby-button jdTestLlm"><span>Test model</span></button>
+                            <span class="jdLlmResult fieldDescription" role="status" style="margin-left:1em"></span>
+                        </div>
+                        <div class="inputContainer" style="margin-top:1.4em">
+                            <textarea is="emby-textarea" id="Pronunciations" label="How to say names and terms (one per line: term = how to say it)" rows="4"></textarea>
+                            <div class="fieldDescription">
+                                Example: <code>Kamehameha = kah-meh-hah-meh-hah</code>. Kokoro also takes phonemes between slashes:
+                                <code>Tanaka = /tɑːnɑːkɑː/</code>. Your lines beat the language model's guesses.
+                            </div>
+                        </div>
                     </div>
-                </div>
+                </details>
 
-                <!-- ------------------------------------------------ speaches -->
-                <h3 class="sectionTitle">Speaches server</h3>
-                <div class="fieldDescription" style="margin-bottom:1em">
-                    An OpenAI-compatible speech server. Install it with <code>sudo ./install-ubuntu.sh --with-speaches</code>,
-                    then pick it under "Transcribe and translate with" and/or "Voice engine" above.
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="SpeachesUrl" label="Server address" placeholder="http://127.0.0.1:8010" />
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="password" id="SpeachesApiKey" label="API key (only if your Speaches server has one)" autocomplete="off" />
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="SpeachesSttModel" label="Transcription model" />
-                    <div class="fieldDescription">Systran/faster-whisper-large-v3 is the best at translating Japanese. Turbo/distil models can't translate.</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="SpeachesTtsModel" label="Voice model" />
-                    <div class="fieldDescription">speaches-ai/Kokoro-82M-v1.0-ONNX. Voice names are the same as Kokoro's (Voice setting above).</div>
-                </div>
-                <button is="emby-button" type="button" class="raised emby-button jdTestSpeaches"><span>Test connection</span></button>
-                <span class="jdSpeachesResult fieldDescription" style="margin-left:1em"></span>
+                <!-- ------------------------------------------------ what + when -->
+                <details class="jdSec">
+                    <summary>What gets dubbed, and when</summary>
+                    <div class="jdBody">
+                        <div class="inputContainer">
+                            <textarea is="emby-textarea" id="Libraries" label="Anime libraries (one per line)" rows="3"></textarea>
+                            <div class="fieldDescription">Library names exactly as shown in Jellyfin. Leave empty to rely on the Anime genre.</div>
+                        </div>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="IncludeAnimeGenreAnywhere" />
+                            <span>Also dub anything with the "Anime" genre in other libraries</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="SkipIfEnglishAudioExists" />
+                            <span>Skip items that already have an English audio track</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="DubOnItemAdded" />
+                            <span>Dub new episodes automatically when they're added</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="WriteSubtitles" />
+                            <span>Also save the English script as subtitles</span>
+                        </label>
+                        <div class="jdSliders" data-group="auto"></div>
+                    </div>
+                </details>
 
-                <!-- ------------------------------------------------ web -->
-                <h3 class="sectionTitle">Web interface</h3>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="ShowItemPageButton" />
-                    <span>Add a Dub button to episode, season, series and movie pages (admins only)</span>
-                </label>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="RegisterPluginPage" />
-                    <span>Add a JellyDub page to the sidebar (admins only)</span>
-                </label>
-                <div class="fieldDescription">The Dub button needs the "File Transformation" plugin, the sidebar page also needs "Plugin Pages"
-                    (both from the iamparadox.dev plugin repository). Changes apply after restarting Jellyfin.</div>
+                <!-- ------------------------------------------------ advanced -->
+                <details class="jdSec">
+                    <summary>Speaches server</summary>
+                    <div class="jdBody">
+                        <div class="fieldDescription" style="margin-bottom:1em">An optional OpenAI-compatible speech server. To install one, run <code>sudo jellydub setup</code> on the server.</div>
+                        <div class="selectContainer">
+                            <select is="emby-select" id="TranscribeWith" label="Transcribe and translate with">
+                                <option value="local">Whisper inside JellyDub</option>
+                                <option value="speaches">Speaches</option>
+                            </select>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="SpeachesUrl" label="Server address" placeholder="http://127.0.0.1:8010" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="password" id="SpeachesApiKey" label="API key (only if your server has one)" autocomplete="off" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="SpeachesSttModel" label="Transcription model" />
+                            <div class="fieldDescription">Turbo and distil models can't translate.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="SpeachesTtsModel" label="Voice model" />
+                        </div>
+                        <button is="emby-button" type="button" class="raised emby-button jdTestSpeaches"><span>Test connection</span></button>
+                        <span class="jdSpeachesResult fieldDescription" role="status" style="margin-left:1em"></span>
+                    </div>
+                </details>
+                <details class="jdSec">
+                    <summary>Advanced</summary>
+                    <div class="jdBody">
+                        <div class="selectContainer">
+                            <select is="emby-select" id="Device" label="Run on">
+                                <option value="auto">Auto (GPU if available)</option>
+                                <option value="cuda">NVIDIA GPU</option>
+                                <option value="cpu">CPU</option>
+                            </select>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="SourceLanguage" label="Original language (ISO code, e.g. ja)" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="TrackTitle" label="Audio track name" />
+                            <div class="fieldDescription">Saved next to the video as "Episode.&lt;name&gt;.en.mka". The video file is never modified.</div>
+                        </div>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="ShowItemPageButton" />
+                            <span>Add a Dub button to episode, season, series and movie pages (admins only)</span>
+                        </label>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="RegisterPluginPage" />
+                            <span>Add a JellyDub page to the sidebar (admins only)</span>
+                        </label>
+                        <div class="fieldDescription" style="margin-bottom:1em">The button needs the "File Transformation" plugin; the sidebar page also needs "Plugin Pages"
+                            (both from the iamparadox.dev plugin repository). Restart Jellyfin after changing these.</div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="PythonPath" label="Python interpreter" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="VoicePythonPath" label="Voice environment Python" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="WorkDirectory" label="Scratch folder (optional)" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="ModelDirectory" label="Whisper model cache folder (optional)" />
+                        </div>
+                    </div>
+                </details>
 
-                <!-- ------------------------------------------------ output -->
-                <h3 class="sectionTitle">Output</h3>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="TrackTitle" label="Audio track name" />
-                    <div class="fieldDescription">Written next to the video as "Episode.&lt;name&gt;.en.mka". The video file is never modified.</div>
-                </div>
-                <label class="checkboxContainer">
-                    <input is="emby-checkbox" type="checkbox" id="WriteSubtitles" />
-                    <span>Also save the English translation as subtitles</span>
-                </label>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="WorkDirectory" label="Scratch folder (optional)" />
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="ModelDirectory" label="Whisper model cache folder (optional)" />
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="number" id="TimeoutMinutes" min="5" label="Timeout per episode (minutes)" />
-                </div>
-
-                <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                <button is="emby-button" type="submit" class="raised button-submit block emby-button" style="margin-top:1.5em">
                     <span>Save</span>
                 </button>
             </form>
@@ -267,88 +292,354 @@
                 'Voice', 'TrackTitle', 'WorkDirectory', 'ModelDirectory', 'VoicePythonPath', 'TranscribeWith',
                 'SpeachesUrl', 'SpeachesApiKey', 'SpeachesSttModel', 'SpeachesTtsModel',
                 'ScriptFrom', 'LlmBackend', 'LlmUrl', 'LlmModel', 'LlmApiKey', 'Pronunciations'];
-            const numberFields = ['ItemAddedDelaySeconds', 'ScheduledTaskMaxItems', 'MaxSpeedup', 'TimeoutMinutes',
-                'Expressiveness', 'AccentControl'];
             const boolFields = ['IncludeAnimeGenreAnywhere', 'SkipIfEnglishAudioExists', 'DubOnItemAdded',
-                'CloneVoices', 'SeparateVocals', 'WriteSubtitles', 'CastVoices', 'BlendVoices',
+                'CloneVoices', 'SeparateVocals', 'WriteSubtitles', 'CastVoices',
                 'ShowItemPageButton', 'RegisterPluginPage', 'KeepHonorifics',
-                'RewriteLines', 'EmphasizeWords', 'MatchEmphasis', 'EmphasisCaps'];
+                'RewriteLines', 'EmphasizeWords', 'EmphasisCaps'];
+            // Numbers are all sliders, drawn from JellyDub/Tuning (Configuration/tuning.json).
 
             // Jellyfin keeps up to three pages in the DOM, so there can be an older copy of this page.
             // Bind to every copy that isn't bound yet, and always work inside the copy an event came from.
-            function withJellyDub(cb) {
-                if (window.JellyDub) { cb(window.JellyDub); return; }
-                const s = document.createElement('script');
-                s.src = ApiClient.getUrl('JellyDub/web.js');
-                s.onload = function () { cb(window.JellyDub); };
-                s.onerror = function () { cb(null); };
-                document.head.appendChild(s);
+            function withJellyDub() {
+                if (window.JellyDub) return Promise.resolve(window.JellyDub);
+                return new Promise(function (resolve, reject) {
+                    const s = document.createElement('script');
+                    s.src = ApiClient.getUrl('JellyDub/web.js');
+                    s.onload = function () { resolve(window.JellyDub); };
+                    s.onerror = function () { reject(new Error('Could not load JellyDub\'s script. Restart Jellyfin after installing the plugin.')); };
+                    document.head.appendChild(s);
+                });
             }
+
+            function el(tag, props, ...kids) {
+                const e = Object.assign(document.createElement(tag), props || {});
+                kids.forEach(k => e.append(k));
+                return e;
+            }
+
+            const clock = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 
             function bind(page) {
                 page.dataset.jdBound = '1';
                 const $ = sel => page.querySelector(sel);
+                const sliders = {};      // key -> { def, get(), set(v), root, why }
+                let tuning = null;
+                let saved = null;        // the configuration as last loaded or saved
+
+                // ------------------------------------------------ sliders
+
+                function makeSlider(def) {
+                    const pct = def.unit === '%' ? 100 : 1;
+                    const places = Math.max(0, (String(def.step * pct).split('.')[1] || '').length);
+                    const show = v => (v * pct).toFixed(places);
+                    const id = 'jd_' + def.key;
+                    const range = el('input', { type: 'range', className: 'jdRange', id: id, min: def.min, max: def.max, step: def.step });
+                    const num = el('input', { type: 'number', className: 'jdNum', step: 'any' });
+                    num.setAttribute('aria-label', def.label + ', exact value');
+                    const unit = el('span', { className: 'jdUnit', textContent: def.unit });
+                    const reset = el('button', { type: 'button', className: 'jdReset', textContent: 'Reset' });
+                    reset.setAttribute('aria-label', 'Reset ' + def.label);
+                    const label = el('label', { htmlFor: id, textContent: def.label });
+                    const why = el('div', { className: 'fieldDescription jdWhy', hidden: true });
+                    const root = el('div', { className: 'jdSlider' },
+                        el('div', { className: 'jdTop' }, label, reset, num, unit),
+                        range,
+                        el('div', { className: 'jdEnds' }, el('span', { textContent: def.low }), el('span', { textContent: def.high })),
+                        el('div', { className: 'fieldDescription', textContent: def.help }), why);
+                    root.dataset.key = def.key;
+                    let value = def.default;
+
+                    function paint(from) {
+                        if (from !== range) range.value = value;
+                        if (from !== num) num.value = show(value);
+                        unit.textContent = value === 0 && def.zero ? def.zero : def.unit;
+                        range.setAttribute('aria-valuetext', value === 0 && def.zero ? def.zero : show(value) + ' ' + def.unit);
+                        reset.disabled = Math.abs(value - def.default) < 1e-6;
+                    }
+                    range.addEventListener('input', function () { value = Number(Number(range.value).toFixed(6)); paint(range); presetState(); });
+                    // The box takes values between the slider's steps, but stays inside its range.
+                    num.addEventListener('change', function () {
+                        const v = Number(num.value) / pct;
+                        if (num.value !== '' && isFinite(v)) value = Math.min(def.max, Math.max(def.min, v));
+                        paint(); presetState();
+                    });
+                    reset.addEventListener('click', function () { value = def.default; paint(); presetState(); range.focus(); });
+                    paint();
+                    return { def: def, root: root, why: why, get: () => value, set: v => { value = Number(v); paint(); } };
+                }
+
+                function drawSliders() {
+                    const sound = $('.jdSoundSliders');
+                    sound.textContent = '';
+                    tuning.groups.forEach(function (g) {
+                        const host = g.sound ? sound : $('.jdSliders[data-group="' + g.id + '"]');
+                        if (g.sound) host.append(el('div', { className: 'jdGroup', textContent: g.title }));
+                        tuning.sliders.filter(d => d.group === g.id).forEach(function (d) {
+                            sliders[d.key] = makeSlider(d);
+                            host.append(sliders[d.key].root);
+                        });
+                    });
+                    const row = $('.jdPresets');
+                    tuning.presets.forEach(function (p) {
+                        const b = el('button', { type: 'button', className: 'jdPreset', textContent: p.label });
+                        b.dataset.preset = p.id;
+                        b.addEventListener('click', function () {
+                            soundDefs().forEach(d => sliders[d.key].set(p.values[d.key] ?? d.default));
+                            presetState();
+                        });
+                        row.append(b);
+                    });
+                }
+
+                function soundDefs() {
+                    const ids = tuning.groups.filter(g => g.sound).map(g => g.id);
+                    return tuning.sliders.filter(d => ids.includes(d.group));
+                }
+
+                function presetState() {
+                    const on = tuning.presets.find(p => soundDefs().every(
+                        d => Math.abs(sliders[d.key].get() - (p.values[d.key] ?? d.default)) < 1e-6));
+                    page.querySelectorAll('.jdPreset').forEach(b => b.setAttribute('aria-pressed', String(!!on && b.dataset.preset === on.id)));
+                    $('.jdPresetHelp').textContent = on ? on.help : 'Your own mix.';
+                }
+
+                /** Dims sliders the current engine or script settings don't use, and says why. */
+                function relevance() {
+                    const engine = $('#TtsEngine').value;
+                    const llm = $('#LlmBackend').value !== 'off';
+                    $('.jdLlmOnly').hidden = !llm;
+                    if (!tuning) return;
+                    const names = { chatterbox: 'Chatterbox', xtts: 'XTTS' };
+                    const needs = Object.fromEntries(tuning.groups.map(g => [g.id, g.needs]));
+                    Object.values(sliders).forEach(function (s) {
+                        let why = '';
+                        if (s.def.engines && !s.def.engines.includes(engine)) {
+                            why = 'Not used with this voice engine (only ' + s.def.engines.map(e => names[e]).join(' and ') + ').';
+                        } else if (needs[s.def.group] === 'llm' && !(llm && $('#RewriteLines').checked)) {
+                            why = 'Not used until a language model rewrites the lines (Script and names, below).';
+                        }
+                        s.root.classList.toggle('jdIdle', !!why);
+                        s.why.textContent = why;
+                        s.why.hidden = !why;
+                    });
+                }
+
+                // ------------------------------------------------ load + save
+
+                function show(config) {
+                    saved = config;
+                    textFields.forEach(f => { $('#' + f).value = config[f] ?? ''; });
+                    boolFields.forEach(f => { $('#' + f).checked = !!config[f]; });
+                    Object.values(sliders).forEach(function (s) {
+                        // Some sliders replace an older on/off setting; "off" reads as zero.
+                        const off = s.def.offSwitch && config[s.def.offSwitch] === false;
+                        s.set(off ? s.def.min : config[s.def.key] ?? s.def.default);
+                    });
+                    if (tuning) presetState();
+                    relevance();
+                }
+
+                /** Everything on the page, on top of whatever else the configuration holds. */
+                function collect(config) {
+                    textFields.forEach(f => { config[f] = $('#' + f).value.trim(); });
+                    boolFields.forEach(f => { config[f] = $('#' + f).checked; });
+                    Object.values(sliders).forEach(function (s) {
+                        config[s.def.key] = s.get();
+                        if (s.def.offSwitch) config[s.def.offSwitch] = s.get() > s.def.min;
+                    });
+                    return config;
+                }
 
                 function load() {
                     Dashboard.showLoadingMsg();
-                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-                        textFields.forEach(f => $('#' + f).value = config[f] ?? '');
-                        numberFields.forEach(f => $('#' + f).value = config[f]);
-                        boolFields.forEach(f => $('#' + f).checked = !!config[f]);
-                    }).finally(Dashboard.hideLoadingMsg);
+                    const dials = tuning ? Promise.resolve()
+                        : withJellyDub().then(JD => JD.api('GET', 'JellyDub/Tuning')).then(function (t) { tuning = t; drawSliders(); })
+                            .catch(function (e) {
+                                $('.jdSoundSliders').textContent = '';
+                                $('.jdSoundSliders').append(el('div', { className: 'jdErr', textContent: 'Could not load the sliders: ' + e.message + ' Saving keeps their current values.' }));
+                            });
+                    dials.then(() => ApiClient.getPluginConfiguration(pluginId)).then(show)
+                        .catch(function () { Dashboard.alert('Could not load JellyDub\'s settings.'); })
+                        .finally(Dashboard.hideLoadingMsg);
                 }
 
                 $('#JellyDubConfigForm').addEventListener('submit', function (e) {
                     e.preventDefault();
+                    if (!saved) { Dashboard.alert('The settings haven\'t loaded, so there is nothing to save. Reload the page.'); return false; }
                     Dashboard.showLoadingMsg();
-                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-                        textFields.forEach(f => config[f] = $('#' + f).value.trim());
-                        numberFields.forEach(f => config[f] = Number($('#' + f).value));
-                        boolFields.forEach(f => config[f] = $('#' + f).checked);
-                        return ApiClient.updatePluginConfiguration(pluginId, config);
-                    }).then(Dashboard.processPluginConfigurationUpdateResult)
-                      .catch(function () { Dashboard.hideLoadingMsg(); Dashboard.alert('Saving failed.'); });
+                    ApiClient.getPluginConfiguration(pluginId)
+                        .then(config => { saved = collect(config); return ApiClient.updatePluginConfiguration(pluginId, saved); })
+                        .then(Dashboard.processPluginConfigurationUpdateResult)
+                        .catch(function () { Dashboard.hideLoadingMsg(); Dashboard.alert('Saving failed.'); });
                     return false;
                 });
+                ['TtsEngine', 'LlmBackend', 'RewriteLines'].forEach(f => $('#' + f).addEventListener('change', relevance));
 
-                $('.jdTestSpeaches').addEventListener('click', function () {
-                    const out = $('.jdSpeachesResult');
-                    out.textContent = 'Testing…';
-                    withJellyDub(function (JD) {
-                        if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
-                        JD.api('POST', 'JellyDub/Speaches/Test', null, {
-                            Url: $('#SpeachesUrl').value.trim(),
-                            Key: $('#SpeachesApiKey').value.trim(),
-                            Stt: $('#SpeachesSttModel').value.trim(),
-                            Tts: $('#SpeachesTtsModel').value.trim()
-                        }).then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
-                          .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
-                    });
+                // ------------------------------------------------ hear it
+
+                const status = $('.jdTryStatus');
+                const start = $('.jdStart');
+                const len = $('.jdLen');
+                let picked = null;
+                let polling = null;
+                let takes = [];
+
+                function say(text, bad) { status.textContent = text; status.classList.toggle('jdErr', !!bad); }
+
+                function pick(item) {
+                    picked = item;
+                    $('.jdTryPicked').textContent = item.Label;
+                    $('.jdTrySearch').value = '';
+                    $('.jdTryHits').textContent = '';
+                    $('.jdTryWhere').hidden = false;
+                    start.max = Math.max(60, (item.Seconds || 1440) - 10);
+                    start.value = Math.min(item.Start ?? 180, start.max);
+                    times();
+                    $('.jdHear').disabled = false;
+                    say('');
+                }
+
+                function times() {
+                    $('.jdStartText').textContent = clock(Number(start.value));
+                    $('.jdLenText').textContent = len.value + ' seconds';
+                }
+                start.addEventListener('input', times);
+                len.addEventListener('input', times);
+
+                let searchTimer = null;
+                let searchSeq = 0;
+                $('.jdTrySearch').addEventListener('input', function () {
+                    clearTimeout(searchTimer);
+                    const term = this.value.trim();
+                    const mine = ++searchSeq;
+                    const hits = $('.jdTryHits');
+                    if (term.length < 2) { hits.textContent = ''; return; }
+                    searchTimer = setTimeout(function () {
+                        withJellyDub().then(JD => JD.api('GET', 'JellyDub/Search', { term: term, limit: 50 })).then(function (items) {
+                            if (mine !== searchSeq) return;
+                            hits.textContent = '';
+                            const files = (items || []).filter(i => i.Kind === 'Episode' || i.Kind === 'Movie').slice(0, 8);
+                            files.forEach(function (i) {
+                                const b = el('button', { type: 'button', className: 'jdHit', textContent: i.Label });
+                                b.addEventListener('click', () => pick(i));
+                                hits.append(b);
+                            });
+                            if (!files.length) hits.append(el('div', { className: 'fieldDescription', textContent: 'No episode or movie with that name. Search by the episode\'s own title.' }));
+                        }).catch(function (e) { if (mine === searchSeq) say('Search failed: ' + e.message, true); });
+                    }, 300);
                 });
 
-                $('.jdTestLlm').addEventListener('click', function () {
-                    const out = $('.jdLlmResult');
-                    const backend = $('#LlmBackend').value;
-                    if (backend === 'off') { out.textContent = 'Pick a model server first.'; return; }
-                    const url = backend === 'speaches' ? $('#SpeachesUrl').value.trim()
-                        : ($('#LlmUrl').value.trim() || (backend === 'ollama' ? 'http://127.0.0.1:11434' : ''));
-                    const key = backend === 'speaches' ? $('#SpeachesApiKey').value.trim() : $('#LlmApiKey').value.trim();
-                    out.textContent = 'Testing (the first answer can take a minute while the model loads)…';
-                    withJellyDub(function (JD) {
-                        if (!JD) { out.textContent = 'Could not load JellyDub\'s script.'; return; }
-                        JD.api('POST', 'JellyDub/Llm/Test', null, { Url: url, Key: key, Model: $('#LlmModel').value.trim() })
-                          .then(r => { out.textContent = r.Message; out.style.color = r.Ok ? '' : '#e57373'; })
-                          .catch(e => { out.textContent = e.message; out.style.color = '#e57373'; });
+                function busy(on) {
+                    $('.jdHear').disabled = on || !picked;
+                    $('.jdHearStop').hidden = !on;
+                    if (!on) { clearTimeout(polling); polling = null; }
+                }
+
+                const stages = { extract: 'Getting the audio', separate: 'Removing the Japanese voices', subtitles: 'Reading the subtitles',
+                    transcribe: 'Translating', rewrite: 'Rewriting the lines', cast: 'Working out who speaks', direct: 'Directing the lines',
+                    tts: 'Recording the voices', mix: 'Mixing' };
+
+                function follow(JD, note) {
+                    polling = setTimeout(function () {
+                        if (!document.body.contains(page)) return;
+                        JD.api('GET', 'JellyDub/Preview').then(function (p) {
+                            if (polling === null) return;
+                            if (p.State === 'Queued') {
+                                say(p.WaitingFor ? 'Waiting for "' + p.WaitingFor + '" to finish dubbing.' : 'Starting…');
+                            } else if (p.State === 'Running') {
+                                say((stages[p.Stage] || 'Starting') + '… ' + Math.round(p.Progress) + '%');
+                            } else if (p.State === 'Done') {
+                                return fetchTake(note).then(function () { busy(false); say(''); });
+                            } else {
+                                busy(false);
+                                say(p.State === 'Cancelled' ? 'Stopped.' : 'That didn\'t work: ' + (p.Message || p.State), p.State !== 'Cancelled');
+                                return;
+                            }
+                            follow(JD, note);
+                        }).catch(function (e) { busy(false); say(e.message, true); });
+                    }, 1000);
+                }
+
+                function fetchTake(note) {
+                    return fetch(ApiClient.getUrl('JellyDub/Preview/Audio'), {
+                        headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' }
+                    }).then(function (r) {
+                        if (!r.ok) throw new Error('Could not fetch the audio (' + r.status + ').');
+                        return r.blob();
+                    }).then(function (blob) {
+                        takes.unshift({ url: URL.createObjectURL(blob), note: note });
+                        takes.splice(3).forEach(t => URL.revokeObjectURL(t.url));
+                        const host = $('.jdTakes');
+                        host.textContent = '';
+                        takes.forEach(function (t, i) {
+                            host.append(el('div', { className: 'fieldDescription', textContent: (i ? 'Earlier: ' : 'Now: ') + t.note }));
+                            const a = el('audio', { controls: true, src: t.url });
+                            a.setAttribute('aria-label', (i ? 'Earlier take, ' : 'Newest take, ') + t.note);
+                            host.append(a);
+                        });
+                        const p = host.querySelector('audio').play();
+                        if (p) p.catch(function () { /* the browser wants a tap first */ });
                     });
+                }
+
+                /** What makes this take different: the preset, or the sliders that aren't at their default. */
+                function describe() {
+                    const on = $('.jdPreset[aria-pressed=true]');
+                    if (on) return on.textContent;
+                    const moved = soundDefs().filter(d => Math.abs(sliders[d.key].get() - d.default) > 1e-6);
+                    return moved.slice(0, 4).map(d => d.label + ' ' + sliders[d.key].root.querySelector('.jdNum').value + (d.unit === '%' ? '%' : ' ' + d.unit)).join(', ')
+                        + (moved.length > 4 ? ' and ' + (moved.length - 4) + ' more' : '');
+                }
+
+                $('.jdHear').addEventListener('click', function () {
+                    if (!picked || !saved || !tuning) return;
+                    busy(true);
+                    say('Starting…');
+                    const note = describe();
+                    try { localStorage.setItem('jellydubTry', JSON.stringify(Object.assign({}, picked, { Start: Number(start.value) }))); } catch (e) { /* private window */ }
+                    withJellyDub().then(JD => JD.api('POST', 'JellyDub/Preview', null, {
+                        ItemId: picked.Id, StartSeconds: Number(start.value), Seconds: Number(len.value), Settings: collect(Object.assign({}, saved))
+                    }).then(() => follow(JD, note))).catch(function (e) { busy(false); say(e.message, true); });
+                });
+                $('.jdHearStop').addEventListener('click', function () {
+                    withJellyDub().then(JD => JD.api('DELETE', 'JellyDub/Preview')).catch(e => say(e.message, true));
+                });
+
+                // ------------------------------------------------ connection tests
+
+                function test(button, out, path, body) {
+                    $(button).addEventListener('click', function () {
+                        const o = $(out);
+                        const b = body();
+                        if (typeof b === 'string') { o.textContent = b; return; }
+                        o.classList.remove('jdErr');
+                        o.textContent = 'Testing (a model that has to load first can take a minute)…';
+                        withJellyDub().then(JD => JD.api('POST', path, null, b))
+                            .then(r => { o.textContent = r.Message; o.classList.toggle('jdErr', !r.Ok); })
+                            .catch(e => { o.textContent = e.message; o.classList.add('jdErr'); });
+                    });
+                }
+                const val = f => $('#' + f).value.trim();
+                test('.jdTestSpeaches', '.jdSpeachesResult', 'JellyDub/Speaches/Test',
+                    () => ({ Url: val('SpeachesUrl'), Key: val('SpeachesApiKey'), Stt: val('SpeachesSttModel'), Tts: val('SpeachesTtsModel') }));
+                test('.jdTestLlm', '.jdLlmResult', 'JellyDub/Llm/Test', function () {
+                    const backend = val('LlmBackend');
+                    const viaSpeaches = backend === 'speaches';
+                    return {
+                        Url: viaSpeaches ? val('SpeachesUrl') : (val('LlmUrl') || (backend === 'ollama' ? 'http://127.0.0.1:11434' : '')),
+                        Key: viaSpeaches ? val('SpeachesApiKey') : val('LlmApiKey'),
+                        Model: val('LlmModel')
+                    };
                 });
 
                 page.addEventListener('pageshow', function () {
                     load();
-                    withJellyDub(function (JD) {
-                        const host = $('.jdManualHost');
-                        if (JD) JD.mountManual(host);
-                        else host.innerHTML = '<div class="fieldDescription">Could not load JellyDub\'s script. Restart Jellyfin after installing the plugin.</div>';
-                    });
+                    if (!picked) {
+                        try { const t = JSON.parse(localStorage.getItem('jellydubTry')); if (t && t.Id) pick(t); } catch (e) { /* nothing remembered */ }
+                    }
+                    const host = $('.jdManualHost');
+                    withJellyDub().then(JD => JD.mountManual(host))
+                        .catch(e => { host.textContent = ''; host.append(el('div', { className: 'jdErr', textContent: e.message })); });
                 });
             }
 
