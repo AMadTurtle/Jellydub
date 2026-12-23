@@ -27,10 +27,12 @@ def session(pid):
     for p in os.listdir("/proc"):
         if p.isdigit():
             try:
-                if os.getsid(int(p)) == pid:
-                    out.append(int(p))
+                with open(f"/proc/{p}/stat") as f:
+                    state, _, _, sid = f.read().rpartition(")")[2].split()[:4]
             except OSError:
-                pass
+                continue
+            if int(sid) == pid and state != "Z":
+                out.append(int(p))
     return out
 
 
@@ -69,6 +71,11 @@ class Log:
 
 
 def main(log_path, *command):
+    # Signals only set a flag. Ctrl-C arrives twice (from the terminal and from the installer), and raising an
+    # exception for the second one used to interrupt the clean-up after the first.
+    stopping = []
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, lambda *_: stopping.append(1))
     tty = os.isatty(1)
     if tty:
         ours, theirs = os.openpty()
@@ -83,53 +90,45 @@ def main(log_path, *command):
     if not tty:
         os.close(theirs)
 
-    def bail(*_):
-        raise KeyboardInterrupt
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(s, bail)
-
     log, decode = Log(log_path), codecs.getincrementaldecoder("utf-8")("replace").decode
     started = heard = time.time()
     fresh, waiting = True, False                       # at the start of a line; "still working" is on screen
-    try:
-        while True:
-            ready = select.select([ours], [], [], 0.25)[0]
-            if ready:
-                try:
-                    data = os.read(ours, 65536)
-                except OSError:                        # the terminal closes when everything using it is gone
-                    data = b""
-                if not data:
-                    break
-                if waiting:
-                    os.write(1, b"\r\x1b[K")
-                    waiting = False
-                while data:
-                    data, chunk = data[os.write(1, data):], data
-                    log.add(decode(chunk[:len(chunk) - len(data)]))
-                    fresh = chunk[-1:] == b"\n" if not data else False
-                heard = time.time()
-            elif child.poll() is not None:
-                break                                  # finished; something it left running may still hold the terminal
-            elif tty and fresh and time.time() - heard > QUIET:
-                s = int(time.time() - started)
-                os.write(1, f"\r\x1b[K\x1b[2m    still working, {s // 60}:{s % 60:02d}\x1b[0m".encode())
-                waiting = True
-        if waiting:
-            os.write(1, b"\r\x1b[K")
-        if not fresh:
-            os.write(1, b"\n")
-        code = child.wait()
-        return code if code >= 0 else 128 - code
-    except KeyboardInterrupt:
-        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(s, signal.SIG_IGN)
+    is_open = True
+    while not stopping:
+        if is_open and select.select([ours], [], [], 0.25)[0]:
+            try:
+                data = os.read(ours, 65536)
+            except OSError:                            # the terminal closes when everything using it is gone
+                data = b""
+            if not data:
+                is_open = False
+                continue
+            if waiting:
+                os.write(1, b"\r\x1b[K")
+                waiting = False
+            log.add(decode(data))
+            fresh = data[-1:] == b"\n"
+            while data:
+                data = data[os.write(1, data):]
+            heard = time.time()
+        elif child.poll() is not None:
+            break                                      # finished; something it left running may still hold the terminal
+        elif not is_open:
+            time.sleep(0.1)
+        elif tty and fresh and time.time() - heard > QUIET:
+            s = int(time.time() - started)
+            os.write(1, f"\r\x1b[K\x1b[2m    still working, {s // 60}:{s % 60:02d}\x1b[0m".encode())
+            waiting = True
+    if stopping:
         stop(child)
-        if waiting or not fresh:
-            os.write(1, b"\r\n")
+    if waiting:
+        os.write(1, b"\r\x1b[K")
+    elif not fresh:
+        os.write(1, b"\n")
+    log.close()
+    if stopping:
         return 130
-    finally:
-        log.close()
+    return child.returncode if child.returncode >= 0 else 128 - child.returncode
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Push a tag like v2.4.0.0, or publish a release with that tag on GitHub (matching AssemblyVersion in the .csproj) to publish a release:
+# Push a tag like v2.5.0.0, or publish a release with that tag on GitHub (matching AssemblyVersion in the .csproj) to publish a release:
 # builds the plugin, attaches JellyDub_<version>.zip, and adds the version to manifest.json.
 name: Release
 on:
@@ -33,6 +33,12 @@ jobs:
           fi
       - name: Commit manifest.json
         run: |
-          cp release/manifest.json manifest.json
           git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
-          git add manifest.json; git commit -m "Update manifest for ${GITHUB_REF_NAME}"; git push origin HEAD:main
+          cp release/manifest.json manifest.json
+          git add manifest.json; git commit -m "Update manifest for ${GITHUB_REF_NAME}"
+          # main may have moved while this was building; put the new entry on top of whatever is there now.
+          for try in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            sleep $((try * 3)); git pull --rebase origin main
+          done
+          exit 1

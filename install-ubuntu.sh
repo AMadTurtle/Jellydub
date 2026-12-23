@@ -469,7 +469,7 @@ finish_setup() {
   if [[ "$SCRIPT_DIR" != "$ROOT/src" ]]; then
     rm -rf /opt/jellydub/src.new /opt/jellydub/src.old
     mkdir -p "$ROOT/src.new"
-    ( cd "$SCRIPT_DIR" && cp -r install-ubuntu.sh fix-execstack.py jellydub setup Jellyfin.Plugin.JellyDub "$ROOT/src.new/" )
+    ( cd "$SCRIPT_DIR" && cp -r LICENSE DISCLAIMER.md install-ubuntu.sh fix-execstack.py jellydub setup Jellyfin.Plugin.JellyDub "$ROOT/src.new/" )
     if [[ -d "$ROOT/src" ]]; then mv "$ROOT/src" "$ROOT/src.old"; fi
     mv "$ROOT/src.new" "$ROOT/src"
     rm -rf /opt/jellydub/src.old

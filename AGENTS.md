@@ -25,10 +25,11 @@ Read `README.md` for user-facing behaviour. This file is for changing the code.
 ## Rules of the project
 - **Versioning:** every release goes up by **0.1**. Version lives in `AssemblyVersion`/`FileVersion` in the
   `.csproj`; mirror it in `build.yaml`, `__version__` in `Worker/jellydub.py`, `make-manifest.sh`
-  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.4.0.0`).
+  changelog and README Versions section. Release tag = `v<AssemblyVersion>` (e.g. `v2.5.0.0`).
 - Don't build dual-GPU or low-priority-process support unless the owner asks (they said "not yet").
 - Never write a silent or NaN dub; fail the job loudly (worker checks this).
 - **Secrets never go in URLs or argv:** keys travel in request bodies (browser to plugin) and environment variables (plugin to worker). Endpoints that fetch an admin-typed URL must refuse link-local/metadata addresses and not follow redirects.
+- **Licence:** GPL v3 (`LICENSE`), because the built plugin links Jellyfin's GPL-3.0-only packages. Only bring in code whose licence is compatible with it.
 - **Disclaimer:** `DISCLAIMER.md` is the full text; the README, setup screen, installer and settings page carry one or two sentences and link to it. Word it
   as responsibility, not as conditions of use: the built plugin links Jellyfin's GPL-3.0-only libraries, and the GPL doesn't allow added restrictions.
 - Admin-only: the API returns 403 for non-admins; client-side hiding is cosmetic.

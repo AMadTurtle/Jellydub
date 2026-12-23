@@ -224,7 +224,7 @@ distributes the DLL; the Python side still comes from `install-ubuntu.sh`.
 ### Installing from your own GitHub repository
 
 1. Put this folder in a GitHub repo (branch `main`).
-2. Release: `git tag v2.4.0.0 && git push origin v2.4.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.4.0.0.zip` to a GitHub release and commits `manifest.json`.
+2. Release: `git tag v2.5.0.0 && git push origin v2.5.0.0`, or publish a release with that new tag on GitHub (the tag must match `AssemblyVersion`). The *Release* workflow builds the plugin, attaches `JellyDub_2.5.0.0.zip` to a GitHub release and commits `manifest.json`.
 3. In Jellyfin: *Dashboard → Plugins → Repositories → +*, URL
    `https://raw.githubusercontent.com/AMadTurtle/Jellydub/main/manifest.json`. JellyDub then appears in the catalogue and shows updates.
 4. Still run `install-ubuntu.sh` once for the Python side (Whisper, voices, optional Speaches).
@@ -297,6 +297,8 @@ Kokoro voices to try: `af_heart`, `af_bella`, `am_michael`, `am_adam`, `bf_emma`
 Each release goes up by 0.1. The version is set once, in `AssemblyVersion` in the `.csproj`
 (the installer reads it from there), and mirrored in `__version__` in `Worker/jellydub.py` and in `build.yaml`.
 
+- **2.5**: JellyDub now has a [licence](LICENSE): GNU GPL v3. Also fixes Ctrl-C sometimes leaving a download running in the background, and a release
+  not reaching the catalogue when `main` changed at the same moment.
 - **2.4**: fixes the installer. The one-line install froze on Ubuntu 26.04 before its setup screen appeared; the command is now without `sudo`. The installer
   also shows what it's doing again: what it found, what it's skipping, and the live output and download progress of every step.
 - **2.3**: a [disclaimer](DISCLAIMER.md), also shown on the setup screen, during installs and on the settings page.
@@ -360,6 +362,17 @@ Jellyfin.Plugin.JellyDub/
   Worker/voicebox.py              Chatterbox + speaker embeddings, runs in venv-voice
 tests/                            python3 -m unittest discover -s tests
 DISCLAIMER.md                     whose responsibility is what
+LICENSE                           GNU GPL v3
 AGENTS.md, CLAUDE.md              guide for AI agents working on the code
 Dockerfile, worker-requirements.txt, build.yaml
 ```
+
+## License
+
+Copyright (C) 2026 AMadTurtle and contributors.
+
+JellyDub is free software under the [GNU General Public License, version 3](LICENSE). You may use, study, change and share it. If you pass on JellyDub
+or something built from it, you have to do so under the same licence and include the source. It comes with no warranty.
+
+That covers JellyDub's own code. The programs and AI models the installer downloads have their own licences; XTTS-v2, for example, is for
+non-commercial use only. See also the [disclaimer](DISCLAIMER.md).

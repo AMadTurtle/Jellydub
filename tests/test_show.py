@@ -81,6 +81,23 @@ class Show(unittest.TestCase):
             self.assertEqual(code, 130)
             self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 29[12]"], capture_output=True).stdout, b"")
 
+    def test_two_signals_at_once_still_stop_everything(self):
+        """What Ctrl-C really does: the terminal sends one signal and the installer another, microseconds apart.
+        Version 2.4 left the download running in more than half of these."""
+        for n in range(24):
+            def both(pid, _):
+                first, second = (signal.SIGINT, signal.SIGTERM) if n % 2 else (signal.SIGTERM, signal.SIGINT)
+                os.kill(pid, first)
+                until = time.perf_counter() + n * 7e-6
+                while time.perf_counter() < until:
+                    pass
+                os.kill(pid, second)
+            code, _ = self.terminal("echo go; sleep 293; echo no", until=b"go", then=both)
+            left = subprocess.run(["pgrep", "-f", "sleep 293"], capture_output=True).stdout
+            if left:
+                subprocess.run(["pkill", "-9", "-f", "sleep 293"])
+            self.assertEqual((code, left), (130, b""), n)
+
     def test_a_service_left_running_does_not_hold_it_up(self):
         start = time.time()
         self.assertEqual(self.terminal("setsid sleep 6 & echo started")[0], 0)

@@ -25,4 +25,4 @@ damage or loss, including lost data, or for any claim that comes from using it. 
 
 If you aren't comfortable with this, please don't use JellyDub.
 
-*This is a notice in plain language, not legal advice. It doesn't replace the licence of the software or add conditions to it.*
+*This is a notice in plain language, not legal advice. JellyDub's licence is the [GNU GPL v3](LICENSE); this notice doesn't replace it or add conditions to it.*

@@ -35,13 +35,14 @@ fi
 [[ -f "$DLL" ]] || { echo "DLL not found: $DLL" >&2; exit 1; }
 
 ZIP="$OUT/JellyDub_$VERSION.zip"
-STAGE="$(mktemp -d)"; cp "$DLL" "$STAGE/Jellyfin.Plugin.JellyDub.dll"
-rm -f "$ZIP"; (cd "$STAGE" && zip -q -j "$PWD/z.zip" Jellyfin.Plugin.JellyDub.dll) && mv "$STAGE/z.zip" "$ZIP"; rm -rf "$STAGE"
+STAGE="$(mktemp -d)"; cp "$DLL" "$STAGE/Jellyfin.Plugin.JellyDub.dll"; cp LICENSE "$STAGE/"
+rm -f "$ZIP"; (cd "$STAGE" && zip -q -j "$PWD/z.zip" Jellyfin.Plugin.JellyDub.dll LICENSE) && mv "$STAGE/z.zip" "$ZIP"; rm -rf "$STAGE"
 
 python3 - "$OUT/manifest.json" "$VERSION" "$TARGET_ABI" "$URL/JellyDub_$VERSION.zip" "$(md5sum "$ZIP" | cut -d' ' -f1)" <<'PY'
 import json, os, sys, datetime
 path, version, abi, src, md5 = sys.argv[1:6]
 changelog = {
+ "2.5.0.0": "Now under the GNU GPL v3. Installer: Ctrl-C always stops everything",
  "2.4.0.0": "Installer: fixes the one-line install freezing on Ubuntu 26.04, and shows what it is doing",
  "2.3.0.0": "Adds a disclaimer: for legally owned media, private viewing, no warranty",
  "2.2.0.0": "Sliders, presets and scene previews; rebuilt installer",

@@ -8,6 +8,14 @@
     "owner": "local",
     "versions": [
       {
+        "version": "2.4.0.0",
+        "changelog": "Installer: fixes the one-line install freezing on Ubuntu 26.04, and shows what it is doing",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/AMadTurtle/Jellydub/releases/download/v2.4.0.0/JellyDub_2.4.0.0.zip",
+        "checksum": "0f75165241692f40fd2a639064e384f9",
+        "timestamp": "2026-12-23T14:56:39Z"
+      },
+      {
         "version": "2.2.0.0",
         "changelog": "Sliders, presets and scene previews; rebuilt installer",
         "targetAbi": "12.4.0.0",
