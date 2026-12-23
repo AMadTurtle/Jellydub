@@ -1556,7 +1556,7 @@ def final_mix(background, dub_wav, out_path, args, separated):
     # TTS is bone-dry studio audio; a touch of low-cut and short room reflections helps it sit
     # in the scene instead of sounding pasted on top.
     blend = f"highpass=f=80,aecho=1.0:1.0:17|29:{0.18 * room:.3f}|{0.10 * room:.3f}," if room > 0.01 else ""
-    # Older ffmpeg drops up to a second at the end when sidechaincompress runs out of input,
+    # ffmpeg (seen with 6.1) sometimes drops up to a second at the end when sidechaincompress runs out of input,
     # so give it silence to chew on and cut the result to the right length.
     pad = "apad=pad_dur=3,"
     if separated and duck > 0.01:
